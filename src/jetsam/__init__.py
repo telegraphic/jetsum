@@ -1,14 +1,14 @@
-"""cuesam: Efficient Summation of Arbitrary Masks (ESAM) on the GPU, for CuPy.
+"""jetsam: Efficient Summation of Arbitrary Masks (ESAM) on the GPU, for CuPy.
 
 Plan once, execute many times, as with FFTW::
 
-    import cupy as cp, cuesam
+    import cupy as cp, jetsam
 
-    bank = cuesam.MaskBank.from_tracks(starts, widths)     # what to sum
-    plan = cuesam.plan_masks(bank, n_shift=65536)          # how to sum it
+    bank = jetsam.MaskBank.from_tracks(starts, widths)     # what to sum
+    plan = jetsam.plan_masks(bank, n_shift=65536)          # how to sum it
     y = plan(x)                                            # sum it, for each block of data
 
-``cuesam.FRBConfig`` and ``cuesam.NarrowbandConfig`` build the banks for dispersed pulses and
+``jetsam.FRBConfig`` and ``jetsam.NarrowbandConfig`` build the banks for dispersed pulses and
 for drifting tones.
 """
 from importlib.metadata import PackageNotFoundError, version
@@ -25,7 +25,7 @@ from .tree import EsamTree
 from .wisdom import export_wisdom, forget_wisdom, import_wisdom
 
 try:
-    __version__ = version('cuesam')
+    __version__ = version('jetsam')
 except PackageNotFoundError:       # source tree without an installation
     __version__ = 'unknown'
 

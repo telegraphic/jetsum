@@ -1,19 +1,19 @@
-cuesam: efficient summation of arbitrary masks on GPUs
+jetsam: efficient summation of arbitrary masks on GPUs
 ======================================================
 
 Searches for faint signals in radio astronomy data often sum the data under many template shapes: the tracks of drifting tones, or
 the curves of dispersed pulses. ESAM, published by `Gupta et al. (2024) <https://arxiv.org/abs/2412.10678>`_, computes the partial sums that
 such templates share only once. It works for masks of any shape.
 
-``cuesam`` evaluates ESAM on NVIDIA GPUs through CuPy. Its interface follows FFTW: describe the problem, make a plan, and execute the
+``jetsam`` evaluates ESAM on NVIDIA GPUs through CuPy. Its interface follows FFTW: describe the problem, make a plan, and execute the
 plan on each block of data.
 
 .. code-block:: python
 
-   import cuesam
+   import jetsam
 
-   bank = cuesam.MaskBank.from_tracks(starts, widths)     # what to sum
-   plan = cuesam.plan_masks(bank, n_shift=65536)          # how to sum it
+   bank = jetsam.MaskBank.from_tracks(starts, widths)     # what to sum
+   plan = jetsam.plan_masks(bank, n_shift=65536)          # how to sum it
    y = plan(x)                                            # sum it, for each block of data
 
 .. mermaid::

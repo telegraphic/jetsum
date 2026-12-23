@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from cuesam.gpu import HAS_CUPY, cp
+from jetsam.gpu import HAS_CUPY, cp
 
 ROOT = Path(__file__).resolve().parents[1]
 collect_ignore = ['test_esamp.py']      # placeholder of the upstream repository; its import cannot work
@@ -57,7 +57,7 @@ def rng():
 @pytest.fixture(autouse=True)
 def no_wisdom():
     """Keep plans of one test from influencing another."""
-    import cuesam
-    cuesam.forget_wisdom()
+    import jetsam
+    jetsam.forget_wisdom()
     yield
-    cuesam.forget_wisdom()
+    jetsam.forget_wisdom()

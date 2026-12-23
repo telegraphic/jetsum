@@ -7,9 +7,9 @@ from dataclasses import fields
 
 
 def dmplan(argv: list[str] | None = None) -> int:
-    """``cuesam-dmplan``: print a DM plan for an observing setup."""
+    """``jetsam-dmplan``: print a DM plan for an observing setup."""
     from .frb import FRB_BANDS, DMPlan, FRBConfig, frb_preset
-    ap = argparse.ArgumentParser(prog='cuesam-dmplan', description="Plan the DM trials of a single-pulse search.")
+    ap = argparse.ArgumentParser(prog='jetsam-dmplan', description="Plan the DM trials of a single-pulse search.")
     ap.add_argument('--band', choices=sorted(FRB_BANDS), help="start from the band of a telescope")
     ap.add_argument('--config', help="read settings from a YAML file")
     ap.add_argument('--save', metavar='YAML', help="write the settings to a YAML file")
@@ -41,9 +41,9 @@ def dmplan(argv: list[str] | None = None) -> int:
 
 
 def testvectors(argv: list[str] | None = None) -> int:
-    """``cuesam-testvectors``: write a suite of test vectors, or check the GPU kernels against one."""
+    """``jetsam-testvectors``: write a suite of test vectors, or check the GPU kernels against one."""
     from .testvectors import verify_suite, write_suite
-    ap = argparse.ArgumentParser(prog='cuesam-testvectors', description="Write or verify test vectors.")
+    ap = argparse.ArgumentParser(prog='jetsam-testvectors', description="Write or verify test vectors.")
     ap.add_argument('action', choices=('write', 'verify'))
     ap.add_argument('path', nargs='?', default='testvectors')
     ap.add_argument('--seed', type=int, default=0)
@@ -65,9 +65,9 @@ def testvectors(argv: list[str] | None = None) -> int:
 
 
 def bench(argv: list[str] | None = None) -> int:
-    """``cuesam-bench``: time ESAM against brute force."""
+    """``jetsam-bench``: time ESAM against brute force."""
     from .bench import CASES, format_results, run_case, save_results
-    ap = argparse.ArgumentParser(prog='cuesam-bench', description="Time ESAM plans against brute force.")
+    ap = argparse.ArgumentParser(prog='jetsam-bench', description="Time ESAM plans against brute force.")
     ap.add_argument('cases', nargs='*', help=f"any of {', '.join(CASES)} (default: all)")
     ap.add_argument('--flags', default='measure', choices=('estimate', 'measure', 'patient'))
     ap.add_argument('--dtype', default='float32')

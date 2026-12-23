@@ -4517,7 +4517,7 @@ packages:
   size: 119208
   timestamp: 1792758382821
 - pypi: ./
-  name: cuesam
+  name: jetsam
   requires_dist:
   - numpy>=1.26
   - pyyaml>=6.0

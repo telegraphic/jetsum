@@ -1,4 +1,4 @@
-"""Launching the gather-sum kernels (see ``cuesam.kernels.source``)."""
+"""Launching the gather-sum kernels (see ``jetsam.kernels.source``)."""
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
@@ -21,7 +21,7 @@ class Tuning:
     """How one step is run: kernel variant and launch geometry.
 
     Args:
-        variant (str): 'direct' or 'shared' (see ``cuesam.kernels.source``).
+        variant (str): 'direct' or 'shared' (see ``jetsam.kernels.source``).
         block (int): Samples of the shift axis handled by one thread block.
         unroll (int): Samples handled by each thread; a block has ``block / unroll`` threads.
         p_tile (int): Products handled by one block of the direct variant.

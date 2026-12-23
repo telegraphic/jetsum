@@ -50,8 +50,8 @@ def main() -> int:
     ap.add_argument('command', nargs=argparse.REMAINDER)
     args = ap.parse_args()
     deadline = time.time() + args.wait
-    token = f'CUESAM_QUIET_GPU={os.getpid()}'
-    env = dict(os.environ, CUESAM_QUIET_GPU=str(os.getpid()))
+    token = f'JETSAM_QUIET_GPU={os.getpid()}'
+    env = dict(os.environ, JETSAM_QUIET_GPU=str(os.getpid()))
     for attempt in range(args.tries):
         quiet = 0
         while quiet < 5:                                   # five clear checks in a row

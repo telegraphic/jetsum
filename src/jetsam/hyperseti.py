@@ -58,7 +58,7 @@ def config_from_hyperseti(data_array: DataArray, config: dict[str, Any] | None =
 
 
 def power_offsets(data_array: DataArray) -> dict[str, Any]:
-    """What the spectral kurtosis needs to know about the data, as arguments of ``cuesam.kurtosis_at``.
+    """What the spectral kurtosis needs to know about the data, as arguments of ``jetsam.kurtosis_at``.
 
     hyperseti's preprocessing stores the level and scale that it removed. ``level / scale`` and
     the background of each integration are added back, so that the SK is computed on the power.

@@ -5,10 +5,10 @@ import pytest
 pytest.importorskip('hyperseti')
 pytestmark = pytest.mark.gpu
 
-import cuesam.hyperseti as adapter  # noqa: E402
-from cuesam import NarrowbandSearch  # noqa: E402
-from cuesam.gpu import cp  # noqa: E402
-from cuesam.testvectors import narrowband_vector  # noqa: E402
+import jetsam.hyperseti as adapter  # noqa: E402
+from jetsam import NarrowbandSearch  # noqa: E402
+from jetsam.gpu import cp  # noqa: E402
+from jetsam.testvectors import narrowband_vector  # noqa: E402
 
 
 @pytest.fixture(scope='module')

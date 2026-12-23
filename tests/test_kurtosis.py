@@ -2,10 +2,10 @@
 import numpy as np
 import pytest
 
-from cuesam import MaskBank, kurtosis_at, plan_masks
-from cuesam.gpu import cp
-from cuesam.plan import boxcar_norms
-from cuesam.reference import brute_force, kurtosis
+from jetsam import MaskBank, kurtosis_at, plan_masks
+from jetsam.gpu import cp
+from jetsam.plan import boxcar_norms
+from jetsam.reference import brute_force, kurtosis
 
 N_ACC = 100
 

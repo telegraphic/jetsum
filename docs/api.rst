@@ -4,109 +4,109 @@ API reference
 Mask banks and trees
 --------------------
 
-.. autoclass:: cuesam.MaskBank
+.. autoclass:: jetsam.MaskBank
    :members:
 
-.. autoclass:: cuesam.EsamTree
+.. autoclass:: jetsam.EsamTree
    :members:
 
-.. automodule:: cuesam.reference
+.. automodule:: jetsam.reference
    :members:
 
 Plans
 -----
 
-.. autofunction:: cuesam.plan_masks
+.. autofunction:: jetsam.plan_masks
 
-.. autoclass:: cuesam.EsamPlan
+.. autoclass:: jetsam.EsamPlan
    :members:
 
-.. autoclass:: cuesam.SearchResult
+.. autoclass:: jetsam.SearchResult
 
-.. autofunction:: cuesam.plan.boxcar_norms
+.. autofunction:: jetsam.plan.boxcar_norms
 
-.. autofunction:: cuesam.kurtosis_at
+.. autofunction:: jetsam.kurtosis_at
 
-.. autofunction:: cuesam.export_wisdom
+.. autofunction:: jetsam.export_wisdom
 
-.. autofunction:: cuesam.import_wisdom
+.. autofunction:: jetsam.import_wisdom
 
-.. autofunction:: cuesam.forget_wisdom
+.. autofunction:: jetsam.forget_wisdom
 
-.. autoclass:: cuesam.kernels.gather.Tuning
+.. autoclass:: jetsam.kernels.gather.Tuning
 
 Narrowband searches
 -------------------
 
-.. autoclass:: cuesam.NarrowbandConfig
+.. autoclass:: jetsam.NarrowbandConfig
    :members:
    :inherited-members:
    :exclude-members: n_time, tsamp, foff, max_drift, min_drift, max_accel, smearing, plan, step, threshold, n_boxcar, rank, kurtosis, pulse_period, pulse_duty, pulse_phases, lines
 
-.. autofunction:: cuesam.narrowband_preset
+.. autofunction:: jetsam.narrowband_preset
 
-.. autoclass:: cuesam.NarrowbandSearch
+.. autoclass:: jetsam.NarrowbandSearch
    :members:
 
-.. autofunction:: cuesam.find_hits
+.. autofunction:: jetsam.find_hits
 
 hyperseti
 ---------
 
-.. automodule:: cuesam.hyperseti
+.. automodule:: jetsam.hyperseti
    :members:
 
 Dispersed pulse searches
 ------------------------
 
-.. autoclass:: cuesam.FRBConfig
+.. autoclass:: jetsam.FRBConfig
    :members:
    :inherited-members:
    :exclude-members: n_chan, fch1, foff, tsamp, dm_min, dm_max, max_delay, method, threshold, delay_step, tolerance, pulse_width, quantise, n_boxcar, downsample, k_dm
 
-.. autofunction:: cuesam.frb_preset
+.. autofunction:: jetsam.frb_preset
 
-.. autoclass:: cuesam.DMPlan
+.. autoclass:: jetsam.DMPlan
    :members:
 
-.. autoclass:: cuesam.frb.DMStage
+.. autoclass:: jetsam.frb.DMStage
 
-.. autoclass:: cuesam.FRBSearch
+.. autoclass:: jetsam.FRBSearch
    :members:
 
-.. autofunction:: cuesam.frb.merge_candidates
+.. autofunction:: jetsam.frb.merge_candidates
 
-.. autofunction:: cuesam.frb.downsample
+.. autofunction:: jetsam.frb.downsample
 
-.. autofunction:: cuesam.normalize_channels
+.. autofunction:: jetsam.normalize_channels
 
-.. autofunction:: cuesam.dispersion_delay
+.. autofunction:: jetsam.dispersion_delay
 
-.. autofunction:: cuesam.frb.pulse_sweeps
+.. autofunction:: jetsam.frb.pulse_sweeps
 
-.. autofunction:: cuesam.frb.tolerance_dms
+.. autofunction:: jetsam.frb.tolerance_dms
 
 Signal model and thinning
 -------------------------
 
-.. autoclass:: cuesam.Sweeps
+.. autoclass:: jetsam.Sweeps
    :members:
    :exclude-members: lo, hi, active
 
-.. autofunction:: cuesam.greedy_prune
+.. autofunction:: jetsam.greedy_prune
 
-.. autofunction:: cuesam.greedy_prune_ordered
+.. autofunction:: jetsam.greedy_prune_ordered
 
-.. autofunction:: cuesam.snr_recovery
+.. autofunction:: jetsam.snr_recovery
 
-.. autofunction:: cuesam.narrowband.tone_sweeps
+.. autofunction:: jetsam.narrowband.tone_sweeps
 
 Test vectors and benchmarks
 ---------------------------
 
-.. automodule:: cuesam.testvectors
+.. automodule:: jetsam.testvectors
    :members:
 
-.. automodule:: cuesam.bench
+.. automodule:: jetsam.bench
    :members:
    :exclude-members: Case, title, bank, n_shift, output, widths

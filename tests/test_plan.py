@@ -4,11 +4,11 @@ import json
 import numpy as np
 import pytest
 
-import cuesam
-from cuesam import plan_masks
-from cuesam.gpu import cp
-from cuesam.reference import brute_force
-from cuesam.testvectors import random_bank
+import jetsam
+from jetsam import plan_masks
+from jetsam.gpu import cp
+from jetsam.reference import brute_force
+from jetsam.testvectors import random_bank
 
 pytestmark = pytest.mark.gpu
 
@@ -22,7 +22,7 @@ def test_flags_agree(rng, bank):
     x = rng.normal(size=(bank.n_row, 2000)).astype('f4')
     expected = brute_force(bank, x)
     for flags in ('estimate', 'measure', 'patient'):
-        cuesam.forget_wisdom()
+        jetsam.forget_wisdom()
         plan = plan_masks(bank, 2000, flags=flags)
         assert plan.planned_by == flags and plan.steps[0] == -1 and plan.steps[-1] == plan.tree.out_level
         assert np.abs(plan(cp.asarray(x)).get() - expected).max() < 1e-4
@@ -30,9 +30,9 @@ def test_flags_agree(rng, bank):
 
 def test_wisdom_round_trip(tmp_path, bank):
     first = plan_masks(bank, 2000)
-    cuesam.export_wisdom(tmp_path / 'wisdom.json')
-    cuesam.forget_wisdom()
-    assert cuesam.import_wisdom(tmp_path / 'wisdom.json') == 1
+    jetsam.export_wisdom(tmp_path / 'wisdom.json')
+    jetsam.forget_wisdom()
+    assert jetsam.import_wisdom(tmp_path / 'wisdom.json') == 1
     second = plan_masks(bank, 2000)
     assert second.planned_by == 'wisdom' and second.steps == first.steps
     assert [second.tunings[e] for e in second._pairs()] == [first.tunings[e] for e in first._pairs()]
@@ -42,12 +42,12 @@ def test_wisdom_round_trip(tmp_path, bank):
 
 def test_estimate_leaves_no_wisdom(bank):
     plan_masks(bank, 2000, flags='estimate')
-    assert json.loads(cuesam.export_wisdom())['plans'] == {}
+    assert json.loads(jetsam.export_wisdom())['plans'] == {}
 
 
 def test_bad_wisdom():
-    with pytest.raises(ValueError, match='not cuesam wisdom'):
-        cuesam.import_wisdom('{"plans": {}}')
+    with pytest.raises(ValueError, match='not jetsam wisdom'):
+        jetsam.import_wisdom('{"plans": {}}')
 
 
 def test_valid_mode(rng, bank):

@@ -24,8 +24,8 @@ def require_cupy(what: str = "This function") -> ModuleType:
         ImportError: If CuPy is not installed.
     """
     if not HAS_CUPY:
-        raise ImportError(f"{what} needs CuPy: install cuesam[cuda12] or cuesam[cuda13], "
-                          "or use the CPU reference in cuesam.reference")
+        raise ImportError(f"{what} needs CuPy: install jetsam[cuda12] or jetsam[cuda13], "
+                          "or use the CPU reference in jetsam.reference")
     return cp
 
 

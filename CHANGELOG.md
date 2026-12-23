@@ -1,8 +1,17 @@
 # Changelog
 
-Notable changes to `cuesam` are recorded here, newest first. Versions follow [semantic versioning](https://semver.org).
+Notable changes to `jetsam` are recorded here, newest first. Versions follow [semantic versioning](https://semver.org).
 
-## 0.2.0 (unreleased)
+## 0.3.0 (2026-12-23)
+
+### Changed
+
+- **The package is now called `jetsam`**; it was `cuesam` up to version 0.2.0, and the entries below use that name. Nothing else changed. To update:
+  - replace `import cuesam` with `import jetsam`, and reinstall, since the old package is not removed automatically;
+  - the commands are now `jetsam-dmplan`, `jetsam-testvectors` and `jetsam-bench`;
+  - make wisdom files again, because those written by `cuesam` are rejected.
+
+## 0.2.0 (2026-12-23)
 
 ### Added
 

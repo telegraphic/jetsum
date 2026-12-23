@@ -8,10 +8,10 @@ from docutils import nodes
 from docutils.parsers.rst import Directive
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'src'))          # import cuesam from the repository for autodoc
+sys.path.insert(0, str(ROOT / 'src'))          # import jetsam from the repository for autodoc
 
 # -- Project information -----------------------------------------------------
-project = 'cuesam'
+project = 'jetsam'
 copyright = '2026, ESAM contributors'
 author = 'ESAM contributors'
 release = re.search(r'^version\s*=\s*"([^"]+)"', (ROOT / 'pyproject.toml').read_text(), re.M).group(1)

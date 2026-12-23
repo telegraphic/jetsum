@@ -2,7 +2,7 @@
 
 All steps of a plan run through one CUDA kernel that is compiled in several variants. This page explains how it works, how it is
 launched, and what limits its speed. It is meant for readers who want to change the kernels or to port them. The source is in
-`src/cuesam/kernels/source.py`.
+`src/jetsam/kernels/source.py`.
 
 ## Gather and sum
 

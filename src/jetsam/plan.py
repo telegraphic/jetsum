@@ -554,11 +554,11 @@ class EsamPlan:
 
     def kurtosis(self, x: cp.ndarray, result: SearchResult | None = None, *, n_acc: float = 1.0,
                  shift_offset=None, row_offset=None) -> cp.ndarray:
-        """Spectral kurtosis along the tracks of the plan (see ``cuesam.kurtosis``).
+        """Spectral kurtosis along the tracks of the plan (see ``jetsam.kurtosis``).
 
         A plan with ``output='max'`` needs its own ``result`` and gives the SK along the best
         mask at each shift. That reads each track once, so it adds little to the search. To get
-        the SK only at a list of hits, use ``cuesam.kurtosis_at``.
+        the SK only at a list of hits, use ``jetsam.kurtosis_at``.
 
         A plan with ``output='plane'`` gives the SK of every mask at every shift, and needs
         masks of one sample per slice. It evaluates the tree twice more, on the power and on
@@ -589,7 +589,7 @@ class EsamPlan:
             return kurtosis_at(self.bank, x, result.mask, shift, batch, n_acc=n_acc, **offsets)
         if not self.kernels.unit:
             raise ValueError("the SK plane needs masks of one sample per slice; for wider masks use output='max' "
-                             "or cuesam.kurtosis_at")
+                             "or jetsam.kurtosis_at")
         # Restore the background, so that the samples are proportional to power again
         so, ro = _offsets(shift_offset, row_offset, self.n_batch, self.bank.n_row, self.n_shift)
         y = cp.asarray(x, dtype=cp.float32)
