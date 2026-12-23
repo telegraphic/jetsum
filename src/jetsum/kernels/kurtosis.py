@@ -1,4 +1,4 @@
-"""Kernels for the spectral kurtosis (SK) along tracks (see ``jetsam.kurtosis``)."""
+"""Kernels for the spectral kurtosis (SK) along tracks (see ``jetsum.kurtosis``)."""
 from __future__ import annotations
 
 from functools import lru_cache

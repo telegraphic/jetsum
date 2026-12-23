@@ -4,8 +4,8 @@ Run with:  pixi run -e gpu python examples/narrowband_search.py
 """
 import cupy as cp
 
-from jetsam import NarrowbandConfig, NarrowbandSearch, find_hits, narrowband_preset
-from jetsam.testvectors import narrowband_vector
+from jetsum import NarrowbandConfig, NarrowbandSearch, find_hits, narrowband_preset
+from jetsum.testvectors import narrowband_vector
 
 N_CHAN = 2**18
 

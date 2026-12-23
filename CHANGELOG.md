@@ -1,6 +1,16 @@
 # Changelog
 
-Notable changes to `jetsam` are recorded here, newest first. Versions follow [semantic versioning](https://semver.org).
+Notable changes to `jetsum` are recorded here, newest first. Versions follow [semantic versioning](https://semver.org).
+
+## 0.4.0 (2026-12-24)
+
+### Changed
+
+- **The package is now called `jetsum`**, because `jetsam` belongs to an unrelated project on PyPI. It was `jetsam` in version 0.3.0 and `cuesam` before
+  that, and the entries below use those names. Nothing else changed. To update:
+  - replace `import jetsam` with `import jetsum`, and reinstall, since the old package is not removed automatically;
+  - the commands are now `jetsum-dmplan`, `jetsum-testvectors` and `jetsum-bench`;
+  - make wisdom files again, because those written under the old names are rejected.
 
 ## 0.3.0 (2026-12-23)
 

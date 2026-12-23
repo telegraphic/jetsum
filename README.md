@@ -1,15 +1,15 @@
-# jetsam
+# jetsum
 
-`jetsam` evaluates large banks of 2-D masks on NVIDIA GPUs with Efficient Summation of Arbitrary Masks (ESAM,
+`jetsum` evaluates large banks of 2-D masks on NVIDIA GPUs with Efficient Summation of Arbitrary Masks (ESAM,
 [Gupta et al. 2024](https://arxiv.org/abs/2412.10678)). It is written for searches in radio astronomy, where the masks are the tracks of
 drifting tones or dispersed pulses, and works for masks of any shape. It runs through [CuPy](https://cupy.dev), and its interface follows
 FFTW: describe the problem, make a plan, and execute the plan on each block of data.
 
 ```python
-import jetsam
+import jetsum
 
-bank = jetsam.MaskBank.from_tracks(starts, widths)     # what to sum: arrays of shape (n_mask, n_slice)
-plan = jetsam.plan_masks(bank, n_shift=65536)          # how to sum it: timed on your GPU
+bank = jetsum.MaskBank.from_tracks(starts, widths)     # what to sum: arrays of shape (n_mask, n_slice)
+plan = jetsum.plan_masks(bank, n_shift=65536)          # how to sum it: timed on your GPU
 y = plan(x)                                            # sum it, for each block x of shape (n_slice, n_shift)
 ```
 
@@ -44,12 +44,12 @@ Without a GPU, mask banks, search configurations and DM planning still work.
 ## Planning a pulse search
 
 ```bash
-jetsam-dmplan --band askap_low --dm-max 1000
-jetsam-dmplan --n-chan 336 --fch1 1439.5 --foff -1 --tsamp 1e-3 --max-delay 2
+jetsum-dmplan --band askap_low --dm-max 1000
+jetsum-dmplan --n-chan 336 --fch1 1439.5 --foff -1 --tsamp 1e-3 --max-delay 2
 ```
 
 The first of these prints the band, delay and smearing, and a table of DM ranges with their step and time resolution. The same planner is
-available in Python as `jetsam.DMPlan`.
+available in Python as `jetsum.DMPlan`.
 
 ## Performance
 
@@ -75,7 +75,7 @@ benchmarks page of the documentation gives the details and explains how to repea
 
 | Path | Contents |
 |---|---|
-| `src/jetsam/` | the package |
+| `src/jetsum/` | the package |
 | `examples/` | a narrowband search and a pulse search |
 | `benchmarks/` | profiling scripts, the comparison with hyperseti, stored results |
 | `docs/` | documentation, written as executed notebooks (`pixi run -e docs docs`) |

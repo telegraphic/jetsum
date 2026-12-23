@@ -1,13 +1,13 @@
 """Workload for Nsight Systems and Nsight Compute: one planned and one textbook evaluation.
 
-Usage: python benchmarks/profile_target.py [case]     (cases: see jetsam.bench.CASES)
+Usage: python benchmarks/profile_target.py [case]     (cases: see jetsum.bench.CASES)
 """
 import sys
 
 import cupy as cp
 
-from jetsam.bench import CASES
-from jetsam.plan import RAW, plan_masks
+from jetsum.bench import CASES
+from jetsum.plan import RAW, plan_masks
 
 
 def main() -> None:

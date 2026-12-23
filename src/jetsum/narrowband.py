@@ -38,7 +38,7 @@ class NarrowbandConfig(ConfigMixin):
             'stepped' (hyperseti's plan, in which the step doubles every ``n_time`` trials).
         step (float): Spacing of candidate trials, in channels.
         threshold (float): Thin the candidates, keeping at least this fraction of the S/N of
-            each candidate's own mask (see ``jetsam.signals.greedy_prune``). None keeps all.
+            each candidate's own mask (see ``jetsum.signals.greedy_prune``). None keeps all.
         n_boxcar (int): Search intrinsic signal widths of 1, 2, 4, ... 2^(n_boxcar-1) channels.
             The running sums are applied on top of the smearing, and the S/N of every
             combination is normalized by its own noise.
@@ -46,7 +46,7 @@ class NarrowbandConfig(ConfigMixin):
             threshold. 'snr' takes the highest S/N. 'mean' takes the highest S/N divided by
             the square root of the smearing width, as hyperseti does. A signal wider than the
             widest boxcar otherwise ends up at high drift rates, where the masks are widest.
-        kurtosis (str): Spectral kurtosis (SK) reported for each hit (see ``jetsam.kurtosis``).
+        kurtosis (str): Spectral kurtosis (SK) reported for each hit (see ``jetsum.kurtosis``).
             'track' follows one channel per integration, like hyperseti's ``ddsk``. 'mask' uses
             all the power that the mask and the boxcar collect in each integration. None skips it.
         pulse_period (float): Period of a pulsed beacon, s. None means a continuous tone.
@@ -303,7 +303,7 @@ class NarrowbandSearch:
 
         Args:
             x (cp.ndarray): The data that were searched.
-            hits (dict): Output of ``jetsam.find_hits``.
+            hits (dict): Output of ``jetsum.find_hits``.
             n_acc (float): Spectra accumulated in one sample of the data.
             shift_offset (array): Background of each channel in units of the noise, shape
                 (n_chan,) or (n_beam, n_chan): ``level / scale`` of the normalization.

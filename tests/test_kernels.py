@@ -2,11 +2,11 @@
 import numpy as np
 import pytest
 
-from jetsam import MaskBank, plan_masks
-from jetsam.gpu import cp
-from jetsam.plan import DTYPES, boxcar_norms
-from jetsam.reference import brute_force
-from jetsam.testvectors import kernel_vectors, random_bank
+from jetsum import MaskBank, plan_masks
+from jetsum.gpu import cp
+from jetsum.plan import DTYPES, boxcar_norms
+from jetsum.reference import brute_force
+from jetsum.testvectors import kernel_vectors, random_bank
 
 pytestmark = pytest.mark.gpu
 VECTORS = kernel_vectors(seed=3)

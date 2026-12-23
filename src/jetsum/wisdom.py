@@ -27,7 +27,7 @@ def export_wisdom(path: str | Path | None = None) -> str:
     Args:
         path (str or Path): Optional file to write.
     """
-    text = json.dumps({'jetsam_wisdom': WISDOM_VERSION, 'plans': _wisdom}, indent=1, sort_keys=True)
+    text = json.dumps({'jetsum_wisdom': WISDOM_VERSION, 'plans': _wisdom}, indent=1, sort_keys=True)
     if path is not None:
         Path(path).write_text(text)
     return text
@@ -43,8 +43,8 @@ def import_wisdom(source: str | Path) -> int:
     if not text.lstrip().startswith('{'):
         text = Path(source).read_text()
     data = json.loads(text)
-    if data.get('jetsam_wisdom') != WISDOM_VERSION:
-        raise ValueError("not jetsam wisdom, or written by an incompatible version")
+    if data.get('jetsum_wisdom') != WISDOM_VERSION:
+        raise ValueError("not jetsum wisdom, or written by an incompatible version")
     _wisdom.update(data['plans'])
     return len(data['plans'])
 

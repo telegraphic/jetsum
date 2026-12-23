@@ -2,9 +2,9 @@
 import numpy as np
 import pytest
 
-from jetsam import EsamTree, MaskBank
-from jetsam.reference import brute_force, evaluate_tree
-from jetsam.testvectors import random_bank
+from jetsum import EsamTree, MaskBank
+from jetsum.reference import brute_force, evaluate_tree
+from jetsum.testvectors import random_bank
 
 
 def test_dense_round_trip(rng):
@@ -105,7 +105,7 @@ def test_matches_upstream_implementation(rng, upstream_esam, upstream_traces, ca
 
 def test_paper_operation_counts():
     """Section 4: more than ten times fewer operations than brute force for 1000 trials on 256 channels."""
-    from jetsam import DMPlan, frb_preset
+    from jetsum import DMPlan, frb_preset
     cfg = frb_preset('askap_low', max_delay=0.9995, method='delay', delay_step=1.0, quantise='all', downsample=False)
     tree = EsamTree(DMPlan(cfg).stages[0].bank)
     assert tree.bank.n_mask == 1000

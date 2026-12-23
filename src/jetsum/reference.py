@@ -74,7 +74,7 @@ def evaluate_tree(tree: EsamTree, x: np.ndarray) -> np.ndarray:
 
 def kurtosis(bank: MaskBank, x: np.ndarray, n_acc: float = 1.0, shift_offset: np.ndarray | float = 0.0,
              row_offset: np.ndarray | None = None, width: int = 1) -> np.ndarray:
-    """Spectral kurtosis along every mask from its definition, in float64 (see ``jetsam.kurtosis``).
+    """Spectral kurtosis along every mask from its definition, in float64 (see ``jetsum.kurtosis``).
 
     Args:
         bank (MaskBank): Binary masks.

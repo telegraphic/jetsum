@@ -2,12 +2,12 @@
 import numpy as np
 import pytest
 
-from jetsam import (DMPlan, FRBConfig, NarrowbandConfig, NarrowbandSearch, Sweeps, dispersion_delay, find_hits,
+from jetsum import (DMPlan, FRBConfig, NarrowbandConfig, NarrowbandSearch, Sweeps, dispersion_delay, find_hits,
                     frb_preset, greedy_prune, narrowband_preset, snr_recovery)
-from jetsam.frb import K_DM, normalize_channels, pulse_sweeps
-from jetsam.gpu import cp
-from jetsam.narrowband import tone_sweeps, with_settings
-from jetsam.testvectors import frb_vector, narrowband_vector
+from jetsum.frb import K_DM, normalize_channels, pulse_sweeps
+from jetsum.gpu import cp
+from jetsum.narrowband import tone_sweeps, with_settings
+from jetsum.testvectors import frb_vector, narrowband_vector
 
 VOYAGER = dict(n_time=16, tsamp=18.253611, foff=-2.7939677)
 
@@ -244,7 +244,7 @@ def test_dm_recovery(rng, threshold):
 
 
 def test_prune_ordered_agrees_with_general(rng):
-    from jetsam import greedy_prune_ordered
+    from jetsum import greedy_prune_ordered
     cfg = frb_preset('askap_low', dm_max=60.0)
     dms = np.arange(0, 60, 0.1)
     s = pulse_sweeps(cfg, dms)
@@ -272,7 +272,7 @@ def test_config_yaml_round_trip(tmp_path):
 
 
 def test_dmplan_command(capsys, tmp_path):
-    from jetsam.cli import dmplan
+    from jetsum.cli import dmplan
     path = tmp_path / 'plan.yaml'
     assert dmplan(['--band', 'askap_low', '--dm-max', '100', '--save', str(path)]) == 0
     assert dmplan(['--config', str(path), '--dm-max', '50']) == 0
@@ -309,7 +309,7 @@ def test_frb_search_end_to_end():
 
 @pytest.mark.gpu
 def test_vector_suite(tmp_path):
-    from jetsam.cli import testvectors
+    from jetsum.cli import testvectors
     assert testvectors(['write', str(tmp_path)]) == 0
     assert testvectors(['verify', str(tmp_path)]) == 0
     assert testvectors(['verify', str(tmp_path / 'nothing')]) == 2

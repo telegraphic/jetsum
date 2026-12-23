@@ -5,8 +5,8 @@ Run with:  pixi run -e gpu python examples/frb_search.py
 import cupy as cp
 import numpy as np
 
-from jetsam import DMPlan, frb_preset, normalize_channels
-from jetsam.testvectors import frb_vector
+from jetsum import DMPlan, frb_preset, normalize_channels
+from jetsum.testvectors import frb_vector
 
 
 def main() -> None:

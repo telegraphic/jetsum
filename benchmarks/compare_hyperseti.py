@@ -24,8 +24,8 @@ from hyperseti.kernels.dedoppler import DedopplerMan
 from hyperseti.kernels.smear_corr import SmearCorrMan
 from hyperseti.normalize import normalize
 
-import jetsam.hyperseti as adapter
-from jetsam import NarrowbandSearch
+import jetsum.hyperseti as adapter
+from jetsum import NarrowbandSearch
 
 N_BOXCAR = 6          # widths of 1 to 32 channels
 

@@ -1,6 +1,6 @@
 # Algorithm
 
-This page describes how `jetsam` turns a bank of masks into a sequence of sums: the representation of masks, the tree of
+This page describes how `jetsum` turns a bank of masks into a sequence of sums: the representation of masks, the tree of
 shared partial sums, the choice of steps, and the thinning of a bank. The first two follow
 [Gupta et al. (2024)](https://arxiv.org/abs/2412.10678). The choice of steps is specific to this implementation.
 

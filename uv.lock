@@ -1043,8 +1043,8 @@ wheels = [
 ]
 
 [[package]]
-name = "jetsam"
-version = "0.3.0"
+name = "jetsum"
+version = "0.4.0"
 source = { editable = "." }
 default-groups = ["test"]
 dependencies = [
