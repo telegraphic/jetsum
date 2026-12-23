@@ -158,6 +158,19 @@ class MaskBank:
                    np.tile(kid, (1, len(offsets))), bank.kernels,
                    rows=np.tile(rows, len(offsets)), n_row=bank.n_row)
 
+    def widened(self, width: int) -> MaskBank:
+        """Masks convolved with a running sum of ``width`` samples, centred on the original masks.
+
+        The output of the new bank is the running sum of the output of this one, and its ``norm``
+        is the noise of that sum. A run of S ones becomes a trapezoid of S + width - 1 weights.
+        """
+        width = int(width)
+        if width < 1:
+            raise ValueError("width must be at least 1")
+        return MaskBank(self.starts - width // 2, self.kernel_id,
+                        [np.convolve(k, np.ones(width, np.float32)) for k in self.kernels],
+                        rows=self.rows, n_row=self.n_row)
+
     # ------------------------------------------------------------ properties
     @property
     def n_mask(self) -> int:

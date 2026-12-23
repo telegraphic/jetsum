@@ -78,7 +78,8 @@ class EsamPlan:
     def __init__(self, bank: MaskBank, n_shift: int, n_batch: int | None = None, *, dtype: str = 'float32',
                  output: str = 'plane', widths: tuple[int, ...] = (1,), normalize: bool | None = None,
                  mode: str = 'same', flags: str = 'measure', steps: list[int] | None = None,
-                 tuning: dict | None = None, max_workspace: int | None = None, tile: int | None = None):
+                 tuning: dict | None = None, max_workspace: int | None = None, tile: int | None = None,
+                 rank: np.ndarray | None = None, rank_threshold: float = 10.0):
         require_cupy('EsamPlan')
         from .kernels.gather import DEFAULT_TUNINGS, KernelTable, Tuning
         dtype = np.dtype(dtype).name
@@ -97,6 +98,16 @@ class EsamPlan:
             raise ValueError("boxcar widths are searched only with output='max'")
         if len(widths) > 11:
             raise ValueError("the widest boxcar is 1024 samples (11 widths); downsample the data to go wider")
+
+        if rank is not None:
+            rank = np.asarray(rank, dtype=np.float32)
+            if output != 'max':
+                raise ValueError("rank chooses the best mask, so it needs output='max'")
+            if rank.shape != (bank.n_mask,) or not np.all(np.isfinite(rank)) or rank.min() <= 0:
+                raise ValueError(f"rank must hold a positive weight for each of the {bank.n_mask} masks")
+            if rank_threshold < 0:
+                raise ValueError("rank_threshold must not be negative")
+        self.rank, self.rank_threshold = None if rank is None else cp.asarray(rank), float(rank_threshold)
 
         self.bank, self.dtype, self.output, self.widths, self.flags, self.mode = bank, dtype, output, widths, flags, mode
         self.n_shift = int(n_shift)
@@ -119,6 +130,8 @@ class EsamPlan:
         self.kernels = KernelTable(bank.kernels)
         self._ranges = {}
         self._terms = {}
+        self._row_starts = {}                                # first element of each mask's row in a plane
+        self._sk_tables = None                               # lookup tables of the spectral kurtosis
         self._pools = None
         self._destroyed = False
         self._groups = {}
@@ -457,7 +470,8 @@ class EsamPlan:
 
     def destroy(self) -> None:
         """Release the GPU memory of the plan. The plan cannot be executed afterwards."""
-        self._pools = self._part = self._prepared = None
+        self._pools = self._part = self._prepared = self._sk_tables = self.rank = None
+        self._row_starts = {}
         self._destroyed = True
 
     def _check_alive(self) -> None:
@@ -538,6 +552,88 @@ class EsamPlan:
 
     __call__ = execute
 
+    def kurtosis(self, x: cp.ndarray, result: SearchResult | None = None, *, n_acc: float = 1.0,
+                 shift_offset=None, row_offset=None) -> cp.ndarray:
+        """Spectral kurtosis along the tracks of the plan (see ``cuesam.kurtosis``).
+
+        A plan with ``output='max'`` needs its own ``result`` and gives the SK along the best
+        mask at each shift. That reads each track once, so it adds little to the search. To get
+        the SK only at a list of hits, use ``cuesam.kurtosis_at``.
+
+        A plan with ``output='plane'`` gives the SK of every mask at every shift, and needs
+        masks of one sample per slice. It evaluates the tree twice more, on the power and on
+        its square, and needs workspace for one more plane (or one tile of it).
+
+        Args:
+            x (cp.ndarray): The data that were given to ``execute``.
+            result (SearchResult): Output of ``execute``, for a plan with ``output='max'``.
+            n_acc (float): Spectra accumulated in one sample of the data.
+            shift_offset (array): Background to add to each sample, shape (n_shift,) or
+                (n_batch, n_shift): ``level / scale`` of the normalization.
+            row_offset (array): Background to add to each row, shape (n_row,) or (n_batch, n_row).
+
+        Returns:
+            cp.ndarray: float32, shape ``output_shape``. NaN where fewer than two samples of the
+            track lie inside the data, or where their total power is zero.
+        """
+        from .kurtosis import _offsets, kurtosis_at
+        self._check_alive()
+        if x.shape != self.input_shape:
+            raise ValueError(f"the plan is for data of shape {self.input_shape}, got {x.shape}")
+        offsets = dict(shift_offset=shift_offset, row_offset=row_offset)
+        if self.output == 'max':
+            if result is None:
+                raise ValueError("pass the result of this plan: the SK is measured along its best masks")
+            shift = cp.arange(self.out_start, self.out_start + self.n_out)
+            batch = cp.arange(self.n_batch)[:, None] if self.has_batch else 0
+            return kurtosis_at(self.bank, x, result.mask, shift, batch, n_acc=n_acc, **offsets)
+        if not self.kernels.unit:
+            raise ValueError("the SK plane needs masks of one sample per slice; for wider masks use output='max' "
+                             "or cuesam.kurtosis_at")
+        # Restore the background, so that the samples are proportional to power again
+        so, ro = _offsets(shift_offset, row_offset, self.n_batch, self.bank.n_row, self.n_shift)
+        y = cp.asarray(x, dtype=cp.float32)
+        if so is not None:
+            y = y + (so if self.has_batch else so[0])
+        if ro is not None:
+            y = y + (ro.T[:, :, None] if self.has_batch else ro.T)
+        out = self._empty_output()
+        self._kurtosis_plane(y, out, n_acc)
+        return out
+
+    def _kurtosis_plane(self, y: cp.ndarray, out: cp.ndarray, n_acc: float) -> None:
+        """Write the SK plane of power ``y`` to ``out``, one tile at a time."""
+        from .kernels.gather import MAX_GRID_YZ
+        from .kernels.kurtosis import module
+        n_mask, n_slice = self.bank.n_mask, self.bank.n_slice
+        if self._sk_tables is None:
+            present, starts = self.bank.kernel_id != EMPTY, self.bank.starts
+            lo = np.where(present, starts, np.iinfo(np.int32).max).min(axis=1)
+            hi = np.where(present, starts, np.iinfo(np.int32).min).max(axis=1) + 1
+            norm = self.bank.norm if self.normalize else np.ones(n_mask)
+            self._sk_tables = [cp.asarray(np.ascontiguousarray(a, dtype=t)) for a, t in (
+                (starts, np.int32), (present, np.int32), (lo, np.int32), (hi, np.int32),
+                (present.sum(axis=1), np.int32), (norm, np.float32))]
+        combine = module('float32', cp.cuda.device.get_device_id()).get_function('esam_kurtosis_plane')
+        workspace = cp.empty(n_mask * self.batch_chunk * self.tile, cp.float32)
+        square = y * y
+        for b0 in range(0, self.n_batch, self.batch_chunk):
+            nb = min(self.batch_chunk, self.n_batch - b0)
+            part = y[:, b0:b0 + nb] if y.ndim == 3 else y
+            total = workspace[:n_mask * nb * self.tile].reshape(n_mask, nb, self.tile)
+            for i in range(0, self.n_out, self.tile):
+                o0 = min(i, self.n_out - self.tile)
+                # Sums go to the workspace and sums of squares to the output, which is then
+                # replaced by the SK. Tiles that overlap are simply computed again.
+                self._run_pass(part, total, 0, 0, nb, self.out_start + o0)
+                self._run_pass(square, out, o0, b0, nb, self.out_start)
+                combine((-(-self.tile // 256), min(n_mask, MAX_GRID_YZ), nb), (256, 1, 1),
+                        (total, out.ravel()[b0 * self.n_out + o0:], *self._sk_tables,
+                         np.int32(n_mask), np.int32(n_slice), np.int32(self.tile),
+                         np.int64(self.tile), np.int64(nb * self.tile),
+                         np.int64(self.n_out), np.int64(self.n_batch * self.n_out),
+                         np.int64(self.out_start + o0), np.int64(self.n_shift), np.float32(n_acc)))
+
     def _run_pass(self, x, out, o0: int, b0: int, nb: int, start: int) -> None:
         """Run every step for one tile. The two pools take turns as source and destination."""
         for k, step in enumerate(self._prepared):
@@ -552,7 +648,7 @@ class EsamPlan:
         from .kernels import gather as kg
         src, dst, tables, tuning = step
         raw, final = src == RAW, dst == self.tree.out_level
-        common = dict(kernels=self.kernels if raw else None, dtype=self.dtype if raw else 'float32',
+        common = dict(kernels=self.kernels if raw else None, dtype=x.dtype.name if raw else 'float32',
                       tuning=tuning, n_batch=nb)
         if raw:
             size = x.itemsize
@@ -566,14 +662,17 @@ class EsamPlan:
             kg.gather(data, pool_dst, tables, dst_batch=self._layout_size(dst, width), **common)
         elif self.output == 'plane':
             n_out, n_batch = out.shape[-1], out.shape[1] if out.ndim == 3 else 1
-            if tables.dst_pos is None:
-                tables.dst_pos = cp.arange(self.bank.n_mask, dtype=cp.int64) * (n_out * n_batch)
+            stride = n_out * n_batch
+            if stride not in self._row_starts:
+                self._row_starts[stride] = cp.arange(self.bank.n_mask, dtype=cp.int64) * stride
+            tables.dst_pos = self._row_starts[stride]
             kg.gather(data, out.ravel()[b0 * n_out + o0:], tables, dst_batch=n_out, **common)
         else:
             n_out = out[0].shape[-1]
             offset = b0 * n_out + o0
             kg.search(data, *part, out[0].ravel()[offset:], out[1].ravel()[offset:], tables, width=width,
-                      n_width=len(self.widths), out_batch=n_out, **common)
+                      n_width=len(self.widths), out_batch=n_out,
+                      rank=self.rank, threshold=self.rank_threshold, **common)
 
     def _layout_size(self, level: int, width: int) -> int:
         key = ('size', level, width)
@@ -657,6 +756,12 @@ def plan_masks(bank: MaskBank, n_shift: int, n_batch: int | None = None, **kwarg
         max_workspace (int): Limit on workspace memory in bytes (default: half of the free GPU
             memory, up to 8 GiB). Problems are split into tiles along the shift axis to fit.
         tile (int): Tile width in samples (default: chosen by the planner).
+        rank (array): With ``output='max'``, a positive weight for each mask. Masks whose S/N
+            exceeds ``rank_threshold`` are then compared by S/N times weight instead of by S/N.
+            The S/N that is returned stays that of the chosen mask. Use this where a wide mask
+            and a narrow one collect the same signal, and the narrow one describes it better.
+        rank_threshold (float): See ``rank``. It may be changed between calls through the
+            ``rank_threshold`` attribute of the plan.
 
     Returns:
         EsamPlan: Call it on each block of data.

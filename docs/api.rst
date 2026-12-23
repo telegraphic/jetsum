@@ -25,6 +25,8 @@ Plans
 
 .. autofunction:: cuesam.plan.boxcar_norms
 
+.. autofunction:: cuesam.kurtosis_at
+
 .. autofunction:: cuesam.export_wisdom
 
 .. autofunction:: cuesam.import_wisdom
@@ -39,7 +41,7 @@ Narrowband searches
 .. autoclass:: cuesam.NarrowbandConfig
    :members:
    :inherited-members:
-   :exclude-members: n_time, tsamp, foff, max_drift, min_drift, max_accel, smearing, plan, step, threshold, n_boxcar, pulse_period, pulse_duty, pulse_phases, lines
+   :exclude-members: n_time, tsamp, foff, max_drift, min_drift, max_accel, smearing, plan, step, threshold, n_boxcar, rank, kurtosis, pulse_period, pulse_duty, pulse_phases, lines
 
 .. autofunction:: cuesam.narrowband_preset
 

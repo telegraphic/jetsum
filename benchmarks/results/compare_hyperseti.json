@@ -3,15 +3,25 @@
   "n_time": 16,
   "n_trial": 783,
   "n_chan": 524288,
-  "hyperseti_plane_s": 0.018469919043127447,
-  "esam_plane_s": 0.008047147013712674,
+  "hyperseti_plane_s": 0.01935673103434965,
+  "hyperseti_ddsk_s": 0.0332025529933162,
+  "esam_plane_s": 0.007945033023133874,
   "esam_plane_steps": [
    -1,
    1,
    5
   ],
-  "esam_max_s": 0.006877337000332773,
+  "esam_ddsk_s": 0.03459734306670725,
+  "esam_max_s": 0.00687996600754559,
   "esam_max_steps": [
+   -1,
+   1,
+   5
+  ],
+  "hyperseti_matched_s": 0.14223398204194382,
+  "esam_matched_s": 0.019873242999892682,
+  "esam_best_ddsk_s": 0.0018019870040006936,
+  "esam_matched_steps": [
    -1,
    1,
    5
@@ -21,15 +31,26 @@
   "n_time": 64,
   "n_trial": 721,
   "n_chan": 524288,
-  "hyperseti_plane_s": 0.06091165594989434,
-  "esam_plane_s": 0.034673143993131816,
+  "hyperseti_plane_s": 0.06287230300949886,
+  "hyperseti_ddsk_s": 0.10722438798984513,
+  "esam_plane_s": 0.03623848001006991,
   "esam_plane_steps": [
    -1,
    1,
    7
   ],
-  "esam_max_s": 0.03237290302058682,
+  "esam_ddsk_s": 0.11854774702806026,
+  "esam_max_s": 0.031872532970737666,
   "esam_max_steps": [
+   -1,
+   1,
+   4,
+   7
+  ],
+  "hyperseti_matched_s": 0.17751284397672862,
+  "esam_matched_s": 0.04054752900265157,
+  "esam_best_ddsk_s": 0.002676122006960213,
+  "esam_matched_steps": [
    -1,
    1,
    4,
@@ -40,17 +61,29 @@
   "n_time": 128,
   "n_trial": 727,
   "n_chan": 524288,
-  "hyperseti_plane_s": 0.11994133703410625,
-  "esam_plane_s": 0.046686779998708516,
+  "hyperseti_plane_s": 0.12297366204438731,
+  "hyperseti_ddsk_s": 0.21107904001837596,
+  "esam_plane_s": 0.04777202301193029,
   "esam_plane_steps": [
    -1,
    2,
    5,
    8
   ],
-  "esam_max_s": 0.04693447099998593,
+  "esam_ddsk_s": 0.15405926603125408,
+  "esam_max_s": 0.046518435003235936,
   "esam_max_steps": [
    -1,
+   2,
+   5,
+   8
+  ],
+  "hyperseti_matched_s": 0.2772172589902766,
+  "esam_matched_s": 0.052956803992856294,
+  "esam_best_ddsk_s": 0.004168950021266937,
+  "esam_matched_steps": [
+   -1,
+   0,
    2,
    5,
    8

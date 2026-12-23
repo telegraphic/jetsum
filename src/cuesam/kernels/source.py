@@ -19,6 +19,7 @@ kernel contains only the code its step needs:
     REDUCE      keep only the maximum over products (and boxcar widths) at each shift
     N_WIDTH     with REDUCE: number of boxcar widths 1, 2, 4, ... 2^(N_WIDTH-1)
     SCALE       multiply each product by its own scale factor
+    RANK        with REDUCE: choose between products above a threshold by a weighted value
 
 Layout. The pool holds rows of different lengths. Row r covers shifts [t0 + lo[r],
 t0 + W + hi[r]) of the current tile, wide enough for everything that reads it, so reads from
@@ -259,6 +260,17 @@ void esam_gather(const in_t* __restrict__ src, float* __restrict__ dst,
 }
 
 #else
+#ifdef RANK
+// Products above the threshold compete on value * weight, and beat all products below it, which
+// compete on the value itself. Both fit in one float: above the threshold the key is positive,
+// below it value - threshold is not. The value is recovered from the key at the end.
+#define KEY(x, p) ((x) > threshold ? (x) * rank[p] : (x) - threshold)
+#define RANK_PARAMS , const float* __restrict__ rank, const float threshold
+#else
+#define KEY(x, p) (x)
+#define RANK_PARAMS
+#endif
+
 // Fused final step: maximum over the products of a group and over boxcar widths. The output
 // plane is never written, so the only memory traffic is the reads.
 extern "C" __global__
@@ -269,7 +281,7 @@ void esam_search(const in_t* __restrict__ src, float* __restrict__ out_max, int*
                  GROUP_PARAMS
                  const int n_prod, const int n_term, const int W,
                  const long long src_batch,
-                 const long long row_stride, const long long t0, const long long n_shift)
+                 const long long row_stride, const long long t0, const long long n_shift RANK_PARAMS)
 {
     const int i0 = blockIdx.x * BLOCK, g = blockIdx.y;
     src += blockIdx.z * src_batch;
@@ -310,7 +322,7 @@ void esam_search(const in_t* __restrict__ src, float* __restrict__ out_max, int*
             const float f = scale[p * N_WIDTH + w];
             #pragma unroll
             FOR_U {
-                const float x = s[cur][threadIdx.x + u * NTHREAD] * f;
+                const float y = s[cur][threadIdx.x + u * NTHREAD] * f, x = KEY(y, p);
                 if (x > best[u]) { best[u] = x; arg[u] = p * N_WIDTH + w; }
             }
             if (w + 1 < N_WIDTH) {
@@ -327,7 +339,10 @@ void esam_search(const in_t* __restrict__ src, float* __restrict__ out_max, int*
         product(src, smem, T, p, i, i0, v);
         const float f = scale[p];
         #pragma unroll
-        FOR_U if (v[u] * f > best[u]) { best[u] = v[u] * f; arg[u] = p; }
+        FOR_U {
+            const float y = v[u] * f, x = KEY(y, p);
+            if (x > best[u]) { best[u] = x; arg[u] = p; }
+        }
 #endif
     }
     const long long o = ((long long)g * gridDim.z + blockIdx.z) * W;
@@ -342,7 +357,7 @@ void esam_search(const in_t* __restrict__ src, float* __restrict__ out_max, int*
 extern "C" __global__
 void esam_reduce(const float* __restrict__ in_max, const int* __restrict__ in_arg,
                  float* __restrict__ out_max, int* __restrict__ out_arg,
-                 const int n_group, const int n_batch, const int W, const long long out_batch)
+                 const int n_group, const int n_batch, const int W, const long long out_batch RANK_PARAMS)
 {
     const int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= W) return;
@@ -352,6 +367,9 @@ void esam_reduce(const float* __restrict__ in_max, const int* __restrict__ in_ar
         const long long o = ((long long)g * n_batch + blockIdx.z) * W + i;
         if (in_max[o] > best) { best = in_max[o]; arg = in_arg[o]; }
     }
+#ifdef RANK
+    best = (best > 0.0f) ? best / rank[arg / N_WIDTH] : best + threshold;
+#endif
     out_max[blockIdx.z * out_batch + i] = best;
     out_arg[blockIdx.z * out_batch + i] = arg;
 }

@@ -6,7 +6,7 @@ from cuesam import (DMPlan, FRBConfig, NarrowbandConfig, NarrowbandSearch, Sweep
                     frb_preset, greedy_prune, narrowband_preset, snr_recovery)
 from cuesam.frb import K_DM, normalize_channels, pulse_sweeps
 from cuesam.gpu import cp
-from cuesam.narrowband import tone_sweeps
+from cuesam.narrowband import tone_sweeps, with_settings
 from cuesam.testvectors import frb_vector, narrowband_vector
 
 VOYAGER = dict(n_time=16, tsamp=18.253611, foff=-2.7939677)
@@ -95,6 +95,8 @@ def test_pulse_trials_cover_all_phases():
 
 
 @pytest.mark.parametrize('bad', [dict(max_drift=-1.0), dict(plan='greedy'), dict(threshold=0.9, smearing=False),
+                                 dict(threshold=0.9, smearing='boxcar'), dict(smearing='wide'), dict(rank='best'),
+                                 dict(kurtosis='hit'),
                                  dict(min_drift=5.0), dict(pulse_period=1.0, pulse_duty=0.0)])
 def test_narrowband_config_errors(bad):
     with pytest.raises(ValueError):
@@ -117,6 +119,76 @@ def test_tone_recovery(signal, extra):
     assert abs(s.trials['drift_rate'][m] - signal['drift']) < 6 * cfg.drift_step
     assert abs(s.trials['accel'][m] - signal.get('accel', 0)) < 4 * cfg.accel_step
     assert hits['snr'][0] > 0.8 * 60 - 4
+
+
+def test_boxcar_smearing_masks():
+    """hyperseti's correction: the one-channel track widened to the whole channels drifted per integration."""
+    s = NarrowbandSearch(NarrowbandConfig(n_time=16, tsamp=1.0, foff=1.0, max_drift=5.0, smearing='boxcar'))
+    width = s.bank.kernel_len[s.bank.kernel_id]
+    expected = np.maximum(np.abs(s.trials['shift']).astype(int) // 15, 1)
+    assert np.array_equal(width, np.broadcast_to(expected[:, None], width.shape)) and expected.max() == 5
+    assert np.array_equal(s.bank.starts, s.track_bank.starts - expected[:, None] // 2)
+    s = NarrowbandSearch(narrowband_preset('matched', n_time=16, tsamp=1.0, foff=1.0, max_drift=5.0))
+    np.testing.assert_allclose(s.rank_weights, 1 / np.sqrt(expected))
+    assert NarrowbandConfig.from_dict(s.config.to_dict()) == s.config
+
+
+def test_curved_tracks_have_boxcars_of_the_local_drift():
+    s = NarrowbandSearch(NarrowbandConfig(n_time=16, tsamp=1.0, foff=1.0, max_drift=2.0, max_accel=0.3, smearing='boxcar'))
+    m = np.flatnonzero((s.trials['shift'] == 0) & (s.trials['sag'] == s.trials['sag'].max()))[0]
+    width = s.bank.kernel_len[s.bank.kernel_id[m]]
+    assert width[0] == width[-1] > 1 and width[7] == width[8] == 1       # slowest at the turning point
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize('drift, width', [(0.0, 1), (0.3, 6), (2.5, 1), (2.5, 10), (-3.0, 20)])
+def test_matched_filter_beats_its_parts(drift, width):
+    """Boxcars and smearing correction together recover at least as much S/N as either alone."""
+    cfg = narrowband_preset('matched', n_time=16, tsamp=18.253611, foff=2.7939677, max_drift=4.0)
+    # Spread the tone over `width` channels by adding copies of it; no noise, so S/N is exact
+    x = narrowband_vector(cfg, 4096, [dict(channel=2000 + k, drift=drift, snr=100.0) for k in range(width)], noise=0.0)
+    best = {}
+    for name, change in dict(both={}, boxcar=dict(smearing=False), smearing=dict(n_boxcar=1)).items():
+        s = NarrowbandSearch(with_settings(cfg, **change, rank='snr'))
+        best[name] = float(s.plan(4096, flags='estimate')(cp.asarray(x)).snr.max())
+    ideal = np.sqrt(np.sum(x.astype(float)**2))
+    assert best['both'] >= max(best['boxcar'], best['smearing']) - 1e-3
+    assert best['both'] > 0.85 * ideal
+
+
+@pytest.mark.gpu
+def test_mean_rank_keeps_wide_signals_at_low_drift():
+    """A stationary signal wider than every boxcar is not reported at the steepest drift rate."""
+    cfg = narrowband_preset('matched', n_time=16, tsamp=18.253611, foff=2.7939677, max_drift=4.0)
+    x = np.random.default_rng(8).normal(size=(16, 1, 4096)).astype('f4')
+    x[:, :, 1900:2100] += 3.0
+    drift = {}
+    for rank in ('snr', 'mean'):
+        s = NarrowbandSearch(with_settings(cfg, rank=rank))
+        hit = find_hits(s.plan(4096, flags='estimate')(cp.asarray(x)), 10.0, 5000, s.widths)
+        drift[rank] = abs(s.trials['drift_rate'][hit['mask'][0]])
+    assert drift['mean'] < 0.5 < 1.0 < drift['snr']
+
+
+@pytest.mark.gpu
+def test_kurtosis_of_hits():
+    """A steady tone that drifts 1.3 channels per integration looks modulated on a track of one channel."""
+    cfg = narrowband_preset('matched', n_time=32, tsamp=18.253611, foff=2.7939677, max_drift=2.0)
+    rng = np.random.default_rng(3)
+    n_acc = 102
+    noise = ((rng.gamma(n_acc, size=(32, 4096)) - n_acc) / np.sqrt(n_acc)).astype('f4')
+    steady = narrowband_vector(cfg, 4096, [dict(channel=2000, drift=0.2, snr=400.0)], noise=0.0).reshape(32, 4096)
+    pulsed = steady.copy()
+    pulsed[::2] = 0
+    value = {}
+    for name, tone in dict(steady=steady, pulsed=pulsed).items():
+        for which in ('track', 'mask'):
+            s = NarrowbandSearch(with_settings(cfg, kurtosis=which))
+            x = cp.asarray(noise + tone)[:, None]
+            hits = find_hits(s.plan(4096, flags='estimate')(x), 50.0, 5000, s.widths)
+            value[name, which] = s.kurtosis(x, hits, n_acc, np.full(4096, np.sqrt(n_acc)))[0]
+    assert value['steady', 'mask'] < 3 < value['steady', 'track']
+    assert value['pulsed', 'mask'] > value['pulsed', 'track'] > 2 * value['steady', 'track']
 
 
 @pytest.mark.gpu

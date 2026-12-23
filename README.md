@@ -17,8 +17,9 @@ y = plan(x)                                            # sum it, for each block 
 
 - **A planner.** It picks the levels of the ESAM tree to write to memory, the kernel variant of each step and the tile size. Flags
   (`estimate`, `measure`, `patient`) and saved wisdom work as in FFTW.
-- **Narrowband technosignature searches.** Straight and accelerating drift, matched drift smearing, pulsed beacons and signals with several
-  lines. An adapter takes and returns hyperseti's data and configuration.
+- **Narrowband technosignature searches.** Straight and accelerating drift, boxcars for signal width combined with correction of drift
+  smearing, pulsed beacons and signals with several lines. An adapter takes and returns hyperseti's data and configuration.
+- **Spectral kurtosis along tracks** (hyperseti's `ddsk`), which tells steady signals from impulsive ones, for every mask or for the hits.
 - **Fast radio burst and single-pulse searches.** Give the observing band and a DM or delay limit, and the DM planner chooses the trials,
   the time resolution of each DM range and the overlap between blocks.
 - **Test vectors and benchmarks**, with scripts for Nsight Systems and Nsight Compute.
@@ -65,7 +66,8 @@ with the planned steps, with every level of the tree as published, and with brut
 | Drift, 128 int., unsmeared | 1455 | 1048576 | 176.9 ms | 525.9 ms | 612 ms |
 | Drift and acceleration, 128 int. | 1991 | 524288 | 99.6 ms | 261.5 ms | 964 ms |
 
-On the same drift trials, ESAM evaluated the drift-frequency plane 1.8 to 2.6 times faster than hyperseti's dedoppler kernel. The
+On the same drift trials, ESAM evaluated the drift-frequency plane 1.7 to 2.6 times faster than hyperseti's dedoppler kernel. A search that
+combines six boxcar widths, smearing correction and `ddsk` was 4.1 to 6.6 times faster. The
 benchmarks page of the documentation gives the details and explains how to repeat the measurements.
 
 ## Repository
@@ -76,6 +78,7 @@ benchmarks page of the documentation gives the details and explains how to repea
 | `examples/` | a narrowband search and a pulse search |
 | `benchmarks/` | profiling scripts, the comparison with hyperseti, stored results |
 | `docs/` | documentation, written as executed notebooks (`pixi run -e docs docs`) |
+| `CHANGELOG.md` | changes in each version |
 | `tests/` | tests, including a comparison with the original Python implementation |
 | `esam/`, `FDMT_tests/` | the original reference implementation of ESAM by its authors |
 

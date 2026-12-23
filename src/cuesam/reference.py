@@ -70,3 +70,40 @@ def evaluate_tree(tree: EsamTree, x: np.ndarray) -> np.ndarray:
                 new[p] += _shifted(buf[b], off, width)
         buf = new
     return np.stack([_shifted(buf[r], pad_lo + s, n) for r, s in zip(tree.root_id, tree.root_shift)])
+
+
+def kurtosis(bank: MaskBank, x: np.ndarray, n_acc: float = 1.0, shift_offset: np.ndarray | float = 0.0,
+             row_offset: np.ndarray | None = None, width: int = 1) -> np.ndarray:
+    """Spectral kurtosis along every mask from its definition, in float64 (see ``cuesam.kurtosis``).
+
+    Args:
+        bank (MaskBank): Binary masks.
+        x (array): Data, shape (n_row, n_shift).
+        n_acc (float): Spectra accumulated in one sample.
+        shift_offset (array): Background to add to each sample, shape (n_shift,).
+        row_offset (array): Background to add to each row, shape (n_row,).
+        width (int): Extra running sum applied to each mask, in samples.
+
+    Returns:
+        array: Shape (n_mask, n_shift), NaN where fewer than two slices lie inside the data.
+    """
+    x = np.asarray(x, dtype=np.float64)
+    n = x.shape[1]
+    off = np.zeros_like(x) + shift_offset + (0 if row_offset is None else np.asarray(row_offset)[:, None])
+    lengths = np.append(bank.kernel_len, 0)[bank.kernel_id]
+    out = np.full((bank.n_mask, n), np.nan)
+    for m in range(bank.n_mask):
+        used = np.flatnonzero(lengths[m])
+        mean = lengths[m, used].mean() + width - 1
+        for b in range(n):
+            y = []
+            for s in used:
+                lo = b + bank.starts[m, s]
+                hi = lo + lengths[m, s] + width - 1
+                if lo >= 0 and hi <= n:
+                    window = np.s_[bank.rows[s], lo:hi]
+                    y.append(x[window].sum() + mean * off[window].mean())
+            k, y = len(y), np.array(y)
+            if k > 1 and y.sum() != 0:
+                out[m, b] = (n_acc * mean * k + 1) / (k - 1) * (k * np.sum(y**2) / y.sum()**2 - 1)
+    return out

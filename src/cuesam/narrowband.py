@@ -5,8 +5,10 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-from .bank import MaskBank
+from .bank import EMPTY, MaskBank
 from .config import ConfigMixin
+from .gpu import cp
+from .kurtosis import kurtosis_at
 from .plan import EsamPlan, plan_masks
 from .signals import Sweeps, greedy_prune
 
@@ -27,14 +29,26 @@ class NarrowbandConfig(ConfigMixin):
         min_drift (float): Smallest mean drift rate, Hz/s (default: ``-max_drift``).
         max_accel (float): Largest drift acceleration of either sign, Hz/s^2. Zero searches
             straight tracks only.
-        smearing (bool): Widen the mask in each integration to the channels that the tone
-            crosses during it. False sums one channel per integration.
+        smearing (bool or str): Widen the mask in each integration to the channels that the tone
+            crosses during it. True or 'exact' finds them from the position of the tone at the
+            start and end of each integration. 'boxcar' is hyperseti's correction: a track of one
+            channel per integration, widened to the whole number of channels that the tone drifts
+            in one integration. False sums one channel per integration.
         plan (str): Drift trials: 'optimal' (every whole-channel shift, times ``step``) or
             'stepped' (hyperseti's plan, in which the step doubles every ``n_time`` trials).
         step (float): Spacing of candidate trials, in channels.
         threshold (float): Thin the candidates, keeping at least this fraction of the S/N of
             each candidate's own mask (see ``cuesam.signals.greedy_prune``). None keeps all.
         n_boxcar (int): Search intrinsic signal widths of 1, 2, 4, ... 2^(n_boxcar-1) channels.
+            The running sums are applied on top of the smearing, and the S/N of every
+            combination is normalized by its own noise.
+        rank (str): How the best trial of a channel is chosen among those above the detection
+            threshold. 'snr' takes the highest S/N. 'mean' takes the highest S/N divided by
+            the square root of the smearing width, as hyperseti does. A signal wider than the
+            widest boxcar otherwise ends up at high drift rates, where the masks are widest.
+        kurtosis (str): Spectral kurtosis (SK) reported for each hit (see ``cuesam.kurtosis``).
+            'track' follows one channel per integration, like hyperseti's ``ddsk``. 'mask' uses
+            all the power that the mask and the boxcar collect in each integration. None skips it.
         pulse_period (float): Period of a pulsed beacon, s. None means a continuous tone.
         pulse_duty (float): Fraction of the period for which the beacon is on.
         pulse_phases (int): Number of pulse phases (default: enough to overlap by half a pulse).
@@ -47,11 +61,13 @@ class NarrowbandConfig(ConfigMixin):
     max_drift: float = 4.0
     min_drift: float | None = None
     max_accel: float = 0.0
-    smearing: bool = True
+    smearing: bool | str = True
     plan: str = 'optimal'
     step: float = 1.0
     threshold: float | None = None
     n_boxcar: int = 1
+    rank: str = 'snr'
+    kurtosis: str | None = None
     pulse_period: float | None = None
     pulse_duty: float = 0.5
     pulse_phases: int | None = None
@@ -67,9 +83,17 @@ class NarrowbandConfig(ConfigMixin):
             raise ValueError("min_drift is larger than max_drift")
         if self.plan not in ('optimal', 'stepped'):
             raise ValueError("plan must be 'optimal' or 'stepped'")
+        if self.smearing == 'exact':
+            self.smearing = True
+        if self.smearing not in (True, False, 'boxcar'):
+            raise ValueError("smearing must be True (or 'exact'), 'boxcar' or False")
+        if self.rank not in ('snr', 'mean'):
+            raise ValueError("rank must be 'snr' or 'mean'")
+        if self.kurtosis not in (None, 'track', 'mask'):
+            raise ValueError("kurtosis must be 'track', 'mask' or None")
         if self.step <= 0 or self.max_accel < 0 or self.n_boxcar < 1:
             raise ValueError("step must be positive, max_accel non-negative and n_boxcar at least 1")
-        if self.threshold is not None and not self.smearing:
+        if self.threshold is not None and self.smearing is not True:
             raise ValueError("threshold needs smearing=True: S/N recovery is computed for swept tones")
         if self.pulse_period is not None and not 0 < self.pulse_duty <= 1:
             raise ValueError("pulse_duty must be in (0, 1]")
@@ -94,6 +118,8 @@ class NarrowbandConfig(ConfigMixin):
 NARROWBAND_PRESETS: dict[str, dict] = {
     # The same trials and sums as hyperseti's brute-force dedoppler with plan='optimal'
     'hyperseti': dict(smearing=False),
+    # hyperseti's matched filter: smearing correction and boxcars of up to 32 channels combined
+    'matched': dict(smearing='boxcar', n_boxcar=6, rank='mean', kurtosis='track'),
     # Straight tracks with drift smearing matched in every integration, thinned to 95 % of the S/N
     'smeared': dict(smearing=True, step=0.5, threshold=0.95),
     # Curved tracks: transmitters on close-in planets, satellites, long observations
@@ -107,7 +133,7 @@ def narrowband_preset(name: str, **settings) -> NarrowbandConfig:
     """Configuration from ``NARROWBAND_PRESETS``, with any setting overridden by keyword.
 
     Args:
-        name (str): 'hyperseti', 'smeared', 'accelerated' or 'pulsed'.
+        name (str): 'hyperseti', 'matched', 'smeared', 'accelerated' or 'pulsed'.
         **settings: Any ``NarrowbandConfig`` setting. ``n_time``, ``tsamp`` and ``foff`` are
             required.
     """
@@ -183,6 +209,8 @@ class NarrowbandSearch:
             ``drift_start`` (drift at the first integration, Hz/s), ``accel`` (Hz/s^2),
             ``shift`` and ``sag`` (channels), and ``pulse_phase`` (fraction of a period).
         bank (MaskBank): Masks; the summation axis is time and the shift axis is frequency.
+        track_bank (MaskBank): Track of one channel per integration for each trial. Its output at
+            channel c follows the tone that starts at c, whatever the smearing.
         n_candidate (int): Number of trials before thinning.
     """
 
@@ -201,23 +229,33 @@ class NarrowbandSearch:
             shift, sag, phase, active = shift[some], sag[some], phase[some], active[some]
         self.n_candidate = len(shift)
 
-        if cfg.smearing:
+        if cfg.smearing is True:
             sweeps = tone_sweeps(cfg, shift, sag, active)
             bank = sweeps.masks('snr')
             if cfg.threshold is not None:
                 # Phases differ by large shifts in S/N: keep them apart in the neighbour search
                 keep = greedy_prune(sweeps, bank, np.stack([shift, sag, phase * 1e6], axis=1), cfg.threshold)
                 shift, sag, phase, bank = shift[keep], sag[keep], phase[keep], bank.subset(keep)
-        else:
-            offset = _track(cfg, shift, sag, np.arange(cfg.n_time))
-            # Round half away from zero, as hyperseti does, so that +/- drift are symmetric
-            starts = (np.sign(offset) * np.floor(np.abs(offset) + 0.5)).astype(np.int64)
-            bank = MaskBank.from_tracks(starts, 1 if active is None else active.astype(int))
+                active = None if active is None else active[keep]
+        i = np.arange(cfg.n_time)
+        offset = _track(cfg, shift, sag, i)
+        # Round half away from zero, as hyperseti does, so that +/- drift are symmetric
+        starts = (np.sign(offset) * np.floor(np.abs(offset) + 0.5)).astype(np.int64)
+        on = np.ones(starts.shape, int) if active is None else active.astype(int)
+        track = MaskBank.from_tracks(starts, on)
+        if cfg.smearing == 'boxcar':
+            # Channels drifted in one integration, rounded down but at least 1. The small number
+            # keeps rounding error from turning an exact 3 into 2.
+            rate = np.abs(_track(cfg, shift, sag, i + 0.5) - _track(cfg, shift, sag, i - 0.5))
+            width = np.maximum(np.floor(rate + 1e-9).astype(int), 1)
+            bank = MaskBank.from_tracks(starts - width // 2, width * on)
+        elif not cfg.smearing:
+            bank = track
 
         lines = np.round(np.asarray(cfg.lines, float) / cfg.foff).astype(int)
         if lines.size != 1 or lines[0] != 0:
-            bank = MaskBank.stack(bank, lines)
-        self.bank = bank
+            bank, track = MaskBank.stack(bank, lines), MaskBank.stack(track, lines)
+        self.bank, self.track_bank = bank, track
         to_drift, to_accel = cfg.foff / cfg.span, 8 * cfg.foff / cfg.span**2
         # Adding 0.0 turns -0.0 into 0.0
         self.trials = {'drift_rate': shift * to_drift + 0.0, 'drift_start': (shift - 4 * sag) * to_drift + 0.0,
@@ -235,6 +273,14 @@ class NarrowbandSearch:
         """Boxcar widths searched, in channels."""
         return tuple(2**i for i in range(self.config.n_boxcar))
 
+    @property
+    def rank_weights(self) -> np.ndarray | None:
+        """Weight of each trial when the best one is chosen: 1 / sqrt(mean smearing width), or None for 'snr'."""
+        if self.config.rank == 'snr':
+            return None
+        used = (self.bank.kernel_id != EMPTY).sum(axis=1)
+        return 1 / np.sqrt(self.bank.n_cells / used)
+
     def plan(self, n_chan: int, n_beam: int | None = 1, output: str = 'max', **kwargs) -> EsamPlan:
         """Plan the search for data of shape (n_time, n_beam, n_chan), hyperseti's axis order.
 
@@ -242,12 +288,34 @@ class NarrowbandSearch:
             n_chan (int): Channels per gulp.
             n_beam (int): Beams, or None for data of shape (n_time, n_chan).
             output (str): 'max' for the best trial in each channel, 'plane' for all trials.
-            **kwargs: Passed to ``plan_masks``. The output is normalized to S/N by default.
+            **kwargs: Passed to ``plan_masks``. The output is normalized to S/N by default. With
+                ``rank='mean'``, set ``rank_threshold`` to the detection threshold (default 10).
         """
         kwargs.setdefault('normalize', True)
         if output == 'max':
             kwargs.setdefault('widths', self.widths)
+            kwargs.setdefault('rank', self.rank_weights)
         return plan_masks(self.bank, n_chan, n_beam, output=output, **kwargs)
+
+    def kurtosis(self, x: cp.ndarray, hits: dict[str, np.ndarray], n_acc: float = 1.0, shift_offset=None,
+                 row_offset=None) -> np.ndarray:
+        """Spectral kurtosis of each hit, along the tracks chosen by ``config.kurtosis``.
+
+        Args:
+            x (cp.ndarray): The data that were searched.
+            hits (dict): Output of ``cuesam.find_hits``.
+            n_acc (float): Spectra accumulated in one sample of the data.
+            shift_offset (array): Background of each channel in units of the noise, shape
+                (n_chan,) or (n_beam, n_chan): ``level / scale`` of the normalization.
+            row_offset (array): Background to add to each integration, shape (n_time,) or
+                (n_beam, n_time).
+        """
+        kwargs = dict(n_acc=n_acc, shift_offset=shift_offset, row_offset=row_offset)
+        if self.config.kurtosis == 'mask':
+            return kurtosis_at(self.bank, x, hits['mask'], hits['channel'], hits['beam'], hits['width'], **kwargs).get()
+        # The running sum starts at the hit's channel; the track runs through its middle
+        return kurtosis_at(self.track_bank, x, hits['mask'], hits['channel'] + hits['width'] // 2,
+                           hits['beam'], **kwargs).get()
 
     def summary(self) -> str:
         """Description of the trials."""
@@ -265,6 +333,9 @@ class NarrowbandSearch:
                          f"{len(self._phases())} phases")
         if len(cfg.lines) > 1:
             lines.append(f"  lines         {len(cfg.lines)} at {', '.join(f'{x:g}' for x in cfg.lines)} Hz")
+        how = {True: 'exact, in every integration', False: 'not corrected', 'boxcar': 'boxcar of the mean drift'}
+        lines.append(f"  smearing      {how[cfg.smearing]}; best trial by "
+                     f"{'S/N' if cfg.rank == 'snr' else 'S/N per root smearing channel'}")
         lines.append(f"  boxcar widths {self.widths} channels; masks span {self.bank.extent} channels")
         return "\n".join(lines)
 

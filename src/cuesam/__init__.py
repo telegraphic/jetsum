@@ -16,6 +16,7 @@ from importlib.metadata import PackageNotFoundError, version
 from .bank import MaskBank
 from .frb import DMPlan, FRBConfig, FRBSearch, dispersion_delay, frb_preset, normalize_channels
 from .gpu import HAS_CUPY
+from .kurtosis import kurtosis_at
 from .narrowband import NarrowbandConfig, NarrowbandSearch, narrowband_preset
 from .peaks import find_hits
 from .plan import EsamPlan, SearchResult, plan_masks
@@ -30,5 +31,5 @@ except PackageNotFoundError:       # source tree without an installation
 
 __all__ = ['HAS_CUPY', 'DMPlan', 'EsamPlan', 'EsamTree', 'FRBConfig', 'FRBSearch', 'MaskBank', 'NarrowbandConfig',
            'NarrowbandSearch', 'SearchResult', 'Sweeps', 'dispersion_delay', 'export_wisdom', 'find_hits',
-           'forget_wisdom', 'frb_preset', 'greedy_prune', 'greedy_prune_ordered', 'import_wisdom', 'narrowband_preset',
-           'normalize_channels', 'plan_masks', 'snr_recovery']
+           'forget_wisdom', 'frb_preset', 'greedy_prune', 'greedy_prune_ordered', 'import_wisdom', 'kurtosis_at',
+           'narrowband_preset', 'normalize_channels', 'plan_masks', 'snr_recovery']

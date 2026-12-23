@@ -74,6 +74,7 @@ The :doc:`quickstart <usage/quickstart>` shows how to install the package and ru
    :caption: Reference
 
    api
+   changelog
 
 Indices
 =======

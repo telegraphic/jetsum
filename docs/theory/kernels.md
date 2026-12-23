@@ -46,6 +46,21 @@ takes the maximum over blocks. Running sums along the shift axis with widths 1, 
 doubling, $S_{2w}[i] = S_w[i] + S_w[i + w]$, so extra widths cause no further reads of global memory. The output plane is never
 stored. For large problems this decides whether the search fits into memory at all.
 
+The best mask can also be chosen by S/N times a weight for each mask (`rank`). The weight applies only above a threshold, and all masks above it
+rank before all masks below it. The kernel compares a single number: the weighted S/N above the threshold, which is positive, and the S/N minus the
+threshold below it, which is not. The second kernel recovers the S/N from this number, so no further array is needed.
+
+## Spectral kurtosis
+
+The spectral kurtosis of a track depends on the sum of its samples and on the sum of their squares. For all masks, the plan is
+executed on the power and on its square, and a third kernel combines the two planes. It counts the samples of tracks that leave the
+data, and only for shifts near the ends. This costs two evaluations of the tree and memory for one tile of a second plane. It is
+limited to masks of one sample per slice, because for wider masks the sum of squares is not a sum over samples.
+
+For the best mask at each shift, or for a list of hits, one thread follows each track and reads only its samples. The cost then does
+not depend on the number of masks. This kernel takes sums relative to the first sample of the track. The variance of a strong, steady tone
+is a tiny fraction of its squared mean and would otherwise be lost to rounding in single precision.
+
 ## Tiles
 
 The shift axis is divided into tiles, and all steps are run for one tile before the next begins. This bounds the memory for
