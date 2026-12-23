@@ -37,6 +37,12 @@ class SearchResult(NamedTuple):
     width: cp.ndarray    #: index into ``plan.widths`` of the boxcar that gave the maximum
 
 
+class JointResult(NamedTuple):
+    """Output of a plan with ``output='both'``: two searches from one pass over the masks."""
+    narrow: SearchResult     #: best mask at a width of one sample, chosen by ``rank`` if the plan has it
+    wide: SearchResult       #: best mask and boxcar width, chosen by value
+
+
 @dataclass
 class _Layout:
     """Placement of the rows of one level in the pool, for one tile width."""
@@ -85,8 +91,8 @@ class EsamPlan:
         dtype = np.dtype(dtype).name
         if dtype not in DTYPES:
             raise ValueError(f"dtype {dtype} is not supported: expected one of {DTYPES}")
-        if output not in ('plane', 'max'):
-            raise ValueError("output must be 'plane' or 'max'")
+        if output not in ('plane', 'max', 'both'):
+            raise ValueError("output must be 'plane', 'max' or 'both'")
         if flags not in FLAGS:
             raise ValueError(f"unknown planner flag '{flags}': expected one of {FLAGS}")
         if mode not in ('same', 'valid'):
@@ -94,15 +100,15 @@ class EsamPlan:
         widths = tuple(int(w) for w in widths)
         if widths != tuple(2**i for i in range(len(widths))):
             raise ValueError("widths must be consecutive powers of two starting at 1: (1, 2, 4, ...)")
-        if len(widths) > 1 and output != 'max':
-            raise ValueError("boxcar widths are searched only with output='max'")
+        if len(widths) > 1 and output == 'plane':
+            raise ValueError("boxcar widths are searched only with output='max' or 'both'")
         if len(widths) > 11:
             raise ValueError("the widest boxcar is 1024 samples (11 widths); downsample the data to go wider")
 
         if rank is not None:
             rank = np.asarray(rank, dtype=np.float32)
-            if output != 'max':
-                raise ValueError("rank chooses the best mask, so it needs output='max'")
+            if output == 'plane':
+                raise ValueError("rank chooses the best mask, so it needs output='max' or 'both'")
             if rank.shape != (bank.n_mask,) or not np.all(np.isfinite(rank)) or rank.min() <= 0:
                 raise ValueError(f"rank must hold a positive weight for each of the {bank.n_mask} masks")
             if rank_threshold < 0:
@@ -113,7 +119,7 @@ class EsamPlan:
         self.n_shift = int(n_shift)
         self.has_batch = n_batch is not None
         self.n_batch = 1 if n_batch is None else int(n_batch)
-        self.normalize = (output == 'max') if normalize is None else bool(normalize)
+        self.normalize = (output != 'plane') if normalize is None else bool(normalize)
         self._tail = widths[-1] - 1                          # extra output samples read by the boxcars
 
         # Output samples: all of them, or only those whose masks lie fully inside the data
@@ -218,7 +224,7 @@ class EsamPlan:
     def _grouping(self, src: int, dst: int, tuning):
         """Groups of the shared variant (see ``make_groups``), or None if they do not fit."""
         from .kernels.gather import MAX_GRID_YZ, make_groups
-        final_max = self.output == 'max' and dst == self.tree.out_level
+        final_max = self.output != 'plane' and dst == self.tree.out_level
         tail = self._tail if final_max else 0
         budget = tuning.smem
         if final_max and tail:                      # the boxcar search needs two buffers of its own
@@ -273,7 +279,7 @@ class EsamPlan:
             n_group = tile[-1] + 1
             if src == RAW:
                 n_add = int(np.append(self.bank.kernel_len, 0)[kid].sum())
-        n_write = 2 * n_group if dst == self.tree.out_level and self.output == 'max' else len(ids)
+        n_write = 2 * self._n_best * n_group if dst == self.tree.out_level and self._n_best else len(ids)
         n = self.n_out * self.n_batch * 1e-9
         return COST_LAUNCH + n * (COST_WRITE * n_write + COST_READ * n_read + COST_ADD * n_add)
 
@@ -299,7 +305,7 @@ class EsamPlan:
             pools = cp.zeros(size[0], cp.float32), cp.zeros(size[1], cp.float32)
             out = self._empty_output(width, n_batch) if final else None
             step = self._prepare_step(src, dst, width, n_batch, tuning)
-            part = self._partial_buffers(*step[2:], width, n_batch) if final and self.output == 'max' else None
+            part = self._partial_buffers(*step[2:], width, n_batch) if final and self._n_best else None
             run = lambda: self._run_step(step, x, *pools, out, 0, 0, width, n_batch, 0, part)   # noqa: E731, B023
             best = _fastest(run)
             # Scale up by the samples written; rows carry margins, so this is not just n_out / width
@@ -375,7 +381,7 @@ class EsamPlan:
             n_prod=len(ids), n_term=ids.shape[1], len=cp.asarray(length, cp.int32), max_len=int(length.max()),
             dst_pos=None if ptr is None else cp.asarray(ptr, cp.int64))
         if final:
-            if self.output == 'max':
+            if self._n_best:
                 norm = boxcar_norms(self.bank, self.widths) if self.normalize else np.ones((n, len(self.widths)))
                 tables.scale = cp.asarray(1 / norm.ravel(), cp.float32)
             elif self.normalize:
@@ -388,9 +394,12 @@ class EsamPlan:
         sizes = [0 if lv in (RAW, self.tree.out_level) else self._layout(lv, width).size for lv in self.steps]
         # Two buffers hold the even and odd steps
         total = 4 * (max(sizes[0::2], default=0) + max(sizes[1::2], default=0)) * n_batch
-        if self.output == 'max':
-            total += 8 * self._n_partial() * width * n_batch
-        return total
+        return total + 8 * self._n_best * self._n_partial() * width * n_batch
+
+    @property
+    def _n_best(self) -> int:
+        """Number of maxima that the final step keeps at each shift."""
+        return {'plane': 0, 'max': 1, 'both': 2}[self.output]
 
     def _n_partial(self) -> int:
         """Number of partial maxima computed by the final step of a search."""
@@ -454,11 +463,11 @@ class EsamPlan:
         self._prepared = [self._prepare_step(a, b, width, n_batch, self.tunings[a, b]) for a, b in self._pairs()]
         sizes = [0 if lv in (RAW, self.tree.out_level) else self._layout(lv, width).size for lv in self.steps]
         self._pools = [cp.empty(max(sizes[k::2], default=0) * n_batch, cp.float32) for k in (0, 1)]
-        self._part = self._partial_buffers(*self._prepared[-1][2:], width, n_batch) if self.output == 'max' else None
+        self._part = self._partial_buffers(*self._prepared[-1][2:], width, n_batch) if self._n_best else None
 
     def _partial_buffers(self, tables, tuning, width: int, n_batch: int) -> tuple[cp.ndarray, cp.ndarray]:
         from .kernels.gather import search_groups
-        n = search_groups(tables, tuning)[0] * n_batch * width
+        n = self._n_best * search_groups(tables, tuning)[0] * n_batch * width
         return cp.empty(n, cp.float32), cp.empty(n, cp.int32)
 
     @property
@@ -499,15 +508,15 @@ class EsamPlan:
     def _empty_output(self, width: int | None = None, n_batch: int | None = None):
         if width is None:
             shape = self.output_shape
-        elif self.output == 'max':
+        elif self._n_best:
             shape = (n_batch, width)
         else:
             shape = (self.bank.n_mask, n_batch, width)
         if self.output == 'plane':
             return cp.empty(shape, cp.float32)
-        return cp.empty(shape, cp.float32), cp.empty(shape, cp.int32)
+        return tuple(cp.empty(shape, t) for t in (cp.float32, cp.int32) * self._n_best)
 
-    def execute(self, x: cp.ndarray, out: cp.ndarray | None = None) -> cp.ndarray | SearchResult:
+    def execute(self, x: cp.ndarray, out: cp.ndarray | None = None) -> cp.ndarray | SearchResult | JointResult:
         """Evaluate the bank on one block of data.
 
         The data may be a strided view (for example ``x.transpose(1, 0, 2)`` to put a leading
@@ -519,8 +528,8 @@ class EsamPlan:
                 write to. Used only with ``output='plane'``.
 
         Returns:
-            cp.ndarray or SearchResult: The output plane, or for ``output='max'`` the maximum
-            over masks and widths at each shift.
+            cp.ndarray, SearchResult or JointResult: The output plane, or for ``output='max'`` the
+            maximum over masks and widths at each shift. ``output='both'`` gives two of these.
 
         Raises:
             ValueError: If the shape, dtype or memory layout does not match the plan.
@@ -547,8 +556,9 @@ class EsamPlan:
         if self.output == 'plane':
             return out
         n = len(self.widths)
-        return SearchResult(out[0], out[1] // n, out[1] % n) if n > 1 else \
-            SearchResult(out[0], out[1], cp.zeros_like(out[1]))
+        results = [SearchResult(snr, arg // n, arg % n) if n > 1 else SearchResult(snr, arg, cp.zeros_like(arg))
+                   for snr, arg in zip(out[0::2], out[1::2])]
+        return results[0] if self.output == 'max' else JointResult(narrow=results[1], wide=results[0])
 
     __call__ = execute
 
@@ -556,8 +566,8 @@ class EsamPlan:
                  shift_offset=None, row_offset=None) -> cp.ndarray:
         """Spectral kurtosis along the tracks of the plan (see ``jetsum.kurtosis``).
 
-        A plan with ``output='max'`` needs its own ``result`` and gives the SK along the best
-        mask at each shift. That reads each track once, so it adds little to the search. To get
+        A plan with ``output='max'`` or 'both' needs a ``result`` of its own and gives the SK along
+        the best mask at each shift. That reads each track once, so it adds little to the search. To get
         the SK only at a list of hits, use ``jetsum.kurtosis_at``.
 
         A plan with ``output='plane'`` gives the SK of every mask at every shift, and needs
@@ -566,7 +576,8 @@ class EsamPlan:
 
         Args:
             x (cp.ndarray): The data that were given to ``execute``.
-            result (SearchResult): Output of ``execute``, for a plan with ``output='max'``.
+            result (SearchResult): Output of ``execute``, for a plan with ``output='max'``, or
+                either part of it for ``output='both'``.
             n_acc (float): Spectra accumulated in one sample of the data.
             shift_offset (array): Background to add to each sample, shape (n_shift,) or
                 (n_batch, n_shift): ``level / scale`` of the normalization.
@@ -581,7 +592,7 @@ class EsamPlan:
         if x.shape != self.input_shape:
             raise ValueError(f"the plan is for data of shape {self.input_shape}, got {x.shape}")
         offsets = dict(shift_offset=shift_offset, row_offset=row_offset)
-        if self.output == 'max':
+        if self.output != 'plane':
             if result is None:
                 raise ValueError("pass the result of this plan: the SK is measured along its best masks")
             shift = cp.arange(self.out_start, self.out_start + self.n_out)
@@ -670,8 +681,9 @@ class EsamPlan:
         else:
             n_out = out[0].shape[-1]
             offset = b0 * n_out + o0
-            kg.search(data, *part, out[0].ravel()[offset:], out[1].ravel()[offset:], tables, width=width,
-                      n_width=len(self.widths), out_batch=n_out,
+            best = [a.ravel()[offset:] for a in out]
+            kg.search(data, *part, *best[:2], tables, width=width, n_width=len(self.widths), out_batch=n_out,
+                      out_narrow=tuple(best[2:]) or None,
                       rank=self.rank, threshold=self.rank_threshold, **common)
 
     def _layout_size(self, level: int, width: int) -> int:
@@ -740,11 +752,14 @@ def plan_masks(bank: MaskBank, n_shift: int, n_batch: int | None = None, **kwarg
         dtype (str): Data type of the input: float32, float16, uint8, int8, uint16 or int16.
         output (str): 'plane' returns every mask at every shift, shape (n_mask, n_shift).
             'max' returns only the best mask at each shift, which is faster and needs far
-            less memory.
-        widths (tuple of int): With ``output='max'``, also search running sums of these widths
+            less memory. 'both' returns two such results from one pass, as a ``JointResult``:
+            the best mask at a width of one sample, and the best mask and width. They equal the
+            outputs of two plans with ``output='max'``, one with ``widths=(1,)`` and the ``rank``
+            given here, the other with all ``widths`` and no ``rank``.
+        widths (tuple of int): With ``output='max'`` or 'both', also search running sums of these widths
             along the shift axis: consecutive powers of two from 1.
         normalize (bool): Divide each mask's output by its noise, so that the output is a S/N
-            for white noise of unit variance (default: only for ``output='max'``).
+            for white noise of unit variance (default: except for ``output='plane'``).
         mode (str): 'same' returns ``n_shift`` samples, taking data outside the block as zero.
             'valid' returns only samples whose masks all lie inside the block.
         flags (str): 'estimate' chooses the steps from a cost model, without timing anything.

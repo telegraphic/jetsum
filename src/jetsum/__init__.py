@@ -19,7 +19,7 @@ from .gpu import HAS_CUPY
 from .kurtosis import kurtosis_at
 from .narrowband import NarrowbandConfig, NarrowbandSearch, narrowband_preset
 from .peaks import find_hits
-from .plan import EsamPlan, SearchResult, plan_masks
+from .plan import EsamPlan, JointResult, SearchResult, plan_masks
 from .signals import Sweeps, greedy_prune, greedy_prune_ordered, snr_recovery
 from .tree import EsamTree
 from .wisdom import export_wisdom, forget_wisdom, import_wisdom
@@ -29,7 +29,7 @@ try:
 except PackageNotFoundError:       # source tree without an installation
     __version__ = 'unknown'
 
-__all__ = ['HAS_CUPY', 'DMPlan', 'EsamPlan', 'EsamTree', 'FRBConfig', 'FRBSearch', 'MaskBank', 'NarrowbandConfig',
-           'NarrowbandSearch', 'SearchResult', 'Sweeps', 'dispersion_delay', 'export_wisdom', 'find_hits',
+__all__ = ['HAS_CUPY', 'DMPlan', 'EsamPlan', 'EsamTree', 'FRBConfig', 'FRBSearch', 'JointResult', 'MaskBank',
+           'NarrowbandConfig', 'NarrowbandSearch', 'SearchResult', 'Sweeps', 'dispersion_delay', 'export_wisdom', 'find_hits',
            'forget_wisdom', 'frb_preset', 'greedy_prune', 'greedy_prune_ordered', 'import_wisdom', 'kurtosis_at',
            'narrowband_preset', 'normalize_channels', 'plan_masks', 'snr_recovery']

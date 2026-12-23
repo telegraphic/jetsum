@@ -233,16 +233,20 @@ def search_groups(tables: StepTables, tuning: Tuning) -> tuple[int, int]:
 def search(src: cp.ndarray, part_max: cp.ndarray, part_arg: cp.ndarray, out_max: cp.ndarray, out_arg: cp.ndarray,
            tables: StepTables, kernels: KernelTable | None, *, dtype: str, tuning: Tuning, n_width: int, width: int,
            n_batch: int, src_batch: int, out_batch: int, row_stride: int = 0, t0: int = 0, n_shift: int = 0,
-           rank: cp.ndarray | None = None, threshold: float = 0.0) -> None:
+           rank: cp.ndarray | None = None, threshold: float = 0.0,
+           out_narrow: tuple[cp.ndarray, cp.ndarray] | None = None) -> None:
     """Compute every product and keep the maximum over products and boxcar widths at each shift.
 
     With ``rank``, products above the threshold are compared by value times weight.
+    ``out_narrow`` takes a second maximum and its index, over products at a width of one sample.
+    ``rank`` then applies to that one only, and the partial buffers must hold twice as much.
     """
     n_group, p_tile = search_groups(tables, tuning)
     tuning = replace(tuning, p_tile=p_tile or tuning.p_tile)
     group_args = tables.groups.arrays if tables.groups else ()
     rank_opts, rank_args = (('-DRANK',), (rank, np.float32(threshold))) if rank is not None else ((), ())
-    module = _module(_options(tables, kernels, dtype, tuning, '-DREDUCE', f'-DN_WIDTH={n_width}', *rank_opts),
+    module = _module(_options(tables, kernels, dtype, tuning, '-DREDUCE', f'-DN_WIDTH={n_width}', *rank_opts,
+                              *(() if out_narrow is None else ('-DJOINT',))),
                      cp.cuda.device.get_device_id())
     nx = -(-width // tuning.block)
     module.get_function('esam_search')(
@@ -250,7 +254,13 @@ def search(src: cp.ndarray, part_max: cp.ndarray, part_arg: cp.ndarray, out_max:
         (src, part_max, part_arg, *_raw_args(tables, kernels), tables.scale, *group_args,
          np.int32(tables.n_prod), np.int32(tables.n_term), np.int32(width), np.int64(src_batch),
          np.int64(row_stride), np.int64(t0), np.int64(n_shift), *rank_args))
-    module.get_function('esam_reduce')(
-        (nx, 1, n_batch), (tuning.block, 1, 1),
-        (part_max, part_arg, out_max, out_arg, np.int32(n_group), np.int32(n_batch), np.int32(width),
-         np.int64(out_batch), *rank_args))
+    n_part = n_group * n_batch * width
+    results = [(0, out_max, out_arg, rank_args)]
+    if out_narrow is not None:
+        by_value = (None, np.float32(0)) if rank_args else ()
+        results = [(0, *out_narrow, rank_args), (n_part, out_max, out_arg, by_value)]
+    for start, best, arg, args in results:
+        module.get_function('esam_reduce')(
+            (nx, 1, n_batch), (tuning.block, 1, 1),
+            (part_max[start:], part_arg[start:], best, arg, np.int32(n_group), np.int32(n_batch), np.int32(width),
+             np.int64(out_batch), *args))

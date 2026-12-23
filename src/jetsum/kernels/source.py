@@ -20,6 +20,8 @@ kernel contains only the code its step needs:
     N_WIDTH     with REDUCE: number of boxcar widths 1, 2, 4, ... 2^(N_WIDTH-1)
     SCALE       multiply each product by its own scale factor
     RANK        with REDUCE: choose between products above a threshold by a weighted value
+    JOINT       with REDUCE: keep two maxima, one over products at a width of one sample, to which
+                RANK applies, and one over products and all widths, always by value
 
 Layout. The pool holds rows of different lengths. Row r covers shifts [t0 + lo[r],
 t0 + W + hi[r]) of the current tile, wide enough for everything that reads it, so reads from
@@ -272,7 +274,8 @@ void esam_gather(const in_t* __restrict__ src, float* __restrict__ dst,
 #endif
 
 // Fused final step: maximum over the products of a group and over boxcar widths. The output
-// plane is never written, so the only memory traffic is the reads.
+// plane is never written, so the only memory traffic is the reads. With JOINT, the maxima at a
+// width of one sample come first in out_max and out_arg, followed by those over all widths.
 extern "C" __global__
 void esam_search(const in_t* __restrict__ src, float* __restrict__ out_max, int* __restrict__ out_arg,
                  const int* __restrict__ id, const int* __restrict__ off, const int* __restrict__ kid,
@@ -291,6 +294,17 @@ void esam_search(const in_t* __restrict__ src, float* __restrict__ out_max, int*
     int arg[UNROLL], i[UNROLL];
     #pragma unroll
     FOR_U { best[u] = LOWEST; arg[u] = 0; }
+#ifdef JOINT
+    float best1[UNROLL];                           // maximum at a width of one sample
+    int arg1[UNROLL];
+    #pragma unroll
+    FOR_U { best1[u] = LOWEST; arg1[u] = 0; }
+    #define UPDATE(y, w) { \
+        if ((w) == 0) { const float x1 = KEY(y, p); if (x1 > best1[u]) { best1[u] = x1; arg1[u] = p * N_WIDTH; } } \
+        if ((y) > best[u]) { best[u] = (y); arg[u] = p * N_WIDTH + (w); } }
+#else
+    #define UPDATE(y, w) { const float x = KEY(y, p); if (x > best[u]) { best[u] = x; arg[u] = p * N_WIDTH + (w); } }
+#endif
 #ifdef SHARED
     const int p0 = G.prod[g], p1 = G.prod[g + 1];
     stage(src, T, G, g, i0, smem);
@@ -322,8 +336,8 @@ void esam_search(const in_t* __restrict__ src, float* __restrict__ out_max, int*
             const float f = scale[p * N_WIDTH + w];
             #pragma unroll
             FOR_U {
-                const float y = s[cur][threadIdx.x + u * NTHREAD] * f, x = KEY(y, p);
-                if (x > best[u]) { best[u] = x; arg[u] = p * N_WIDTH + w; }
+                const float y = s[cur][threadIdx.x + u * NTHREAD] * f;
+                UPDATE(y, w)
             }
             if (w + 1 < N_WIDTH) {
                 const int half = 1 << w;
@@ -340,12 +354,20 @@ void esam_search(const in_t* __restrict__ src, float* __restrict__ out_max, int*
         const float f = scale[p];
         #pragma unroll
         FOR_U {
-            const float y = v[u] * f, x = KEY(y, p);
-            if (x > best[u]) { best[u] = x; arg[u] = p; }
+            const float y = v[u] * f;
+            UPDATE(y, 0)
         }
 #endif
     }
-    const long long o = ((long long)g * gridDim.z + blockIdx.z) * W;
+    long long o = ((long long)g * gridDim.z + blockIdx.z) * W;
+#ifdef JOINT
+    #pragma unroll
+    FOR_U {
+        const int k = i0 + threadIdx.x + u * NTHREAD;
+        if (k < W) { out_max[o + k] = best1[u]; out_arg[o + k] = arg1[u]; }
+    }
+    o += (long long)gridDim.y * gridDim.z * W;
+#endif
     #pragma unroll
     FOR_U {
         const int k = i0 + threadIdx.x + u * NTHREAD;
@@ -353,7 +375,7 @@ void esam_search(const in_t* __restrict__ src, float* __restrict__ out_max, int*
     }
 }
 
-// Maximum over the groups written by esam_search
+// Maximum over the groups written by esam_search. A null rank means that they went by value.
 extern "C" __global__
 void esam_reduce(const float* __restrict__ in_max, const int* __restrict__ in_arg,
                  float* __restrict__ out_max, int* __restrict__ out_arg,
@@ -368,7 +390,7 @@ void esam_reduce(const float* __restrict__ in_max, const int* __restrict__ in_ar
         if (in_max[o] > best) { best = in_max[o]; arg = in_arg[o]; }
     }
 #ifdef RANK
-    best = (best > 0.0f) ? best / rank[arg / N_WIDTH] : best + threshold;
+    if (rank) best = (best > 0.0f) ? best / rank[arg / N_WIDTH] : best + threshold;
 #endif
     out_max[blockIdx.z * out_batch + i] = best;
     out_arg[blockIdx.z * out_batch + i] = arg;

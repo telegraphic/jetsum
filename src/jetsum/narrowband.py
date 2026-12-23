@@ -303,12 +303,15 @@ class NarrowbandSearch:
         Args:
             n_chan (int): Channels per gulp.
             n_beam (int): Beams, or None for data of shape (n_time, n_chan).
-            output (str): 'max' for the best trial in each channel, 'plane' for all trials.
+            output (str): 'max' for the best trial in each channel, 'plane' for all trials. 'both'
+                gives two results from one pass, for about the cost of 'max': ``narrow``, the best
+                trial one channel wide, chosen by ``config.rank``, and ``wide``, the trial and
+                boxcar width with the highest S/N.
             **kwargs: Passed to ``plan_masks``. The output is normalized to S/N by default. With
                 ``rank='mean'``, set ``rank_threshold`` to the detection threshold (default 10).
         """
         kwargs.setdefault('normalize', True)
-        if output == 'max':
+        if output != 'plane':
             kwargs.setdefault('widths', self.widths)
             kwargs.setdefault('rank', self.rank_weights)
         return plan_masks(self.bank, n_chan, n_beam, output=output, **kwargs)
