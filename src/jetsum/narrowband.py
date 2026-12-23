@@ -1,7 +1,7 @@
 """Narrowband technosignature searches: drifting, accelerating, pulsed and multi-line tones."""
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 
 import numpy as np
 
@@ -13,13 +13,16 @@ from .plan import EsamPlan, plan_masks
 from .signals import Sweeps, greedy_prune
 
 
-@dataclass
+@dataclass(unsafe_hash=True)
 class NarrowbandConfig(ConfigMixin):
     """Settings of a narrowband search.
 
     Trials are laid out in two parameters that are nearly independent: the total shift over
     the observation, in channels, and the sag, the largest departure of an accelerating track
     from a straight line, also in channels.
+
+    Configurations with equal settings are equal and have the same hash, so they can be used as keys
+    of a cache. Make changed copies with ``dataclasses.replace`` rather than changing one in place.
 
     Args:
         n_time (int): Integrations (rows) per observation.
@@ -58,6 +61,12 @@ class NarrowbandConfig(ConfigMixin):
         pulse_phases (int): Number of pulse phases (default: enough to overlap by half a pulse).
         lines (tuple of float): Offsets of the lines of a multi-line signal, Hz, relative to
             the reported frequency. Their powers are added.
+        shifts (array of float): Explicit drift trials, in place of ``max_drift``, ``min_drift``
+            and ``plan``, which must keep their defaults. Each is the total shift of a tone from
+            the first integration to the last, in channels, positive towards higher channel
+            numbers, and need not be whole. Its drift rate is ``shift * foff / span``. The trials
+            keep this order in ``NarrowbandSearch.trials`` and in the results. ``step`` then
+            spaces only the sags of accelerating tracks. Stored as a tuple.
     """
     n_time: int
     tsamp: float
@@ -76,8 +85,20 @@ class NarrowbandConfig(ConfigMixin):
     pulse_duty: float = 0.5
     pulse_phases: int | None = None
     lines: tuple[float, ...] = (0.0,)
+    shifts: tuple[float, ...] | None = None
 
     def __post_init__(self) -> None:
+        # Tuples of plain floats can be compared, hashed and written to YAML. Adding 0.0 turns -0.0 into 0.0
+        self.lines = tuple((np.atleast_1d(np.asarray(self.lines, float)) + 0.0).tolist())
+        if self.shifts is not None:
+            shifts = np.asarray(self.shifts, float)
+            if shifts.ndim != 1 or shifts.size == 0 or not np.all(np.isfinite(shifts)):
+                raise ValueError("shifts must be a 1-D array of at least one finite number of channels")
+            self.shifts = tuple((shifts + 0.0).tolist())
+            unused = [f.name for f in fields(self)
+                      if f.name in ('max_drift', 'min_drift', 'plan') and getattr(self, f.name) != f.default]
+            if unused:
+                raise ValueError(f"shifts replaces {', '.join(unused)}: give one or the other")
         if self.n_time < 2 or self.tsamp <= 0 or self.foff == 0:
             raise ValueError("n_time must be at least 2, tsamp positive and foff non-zero")
         if self.min_drift is None:
@@ -147,7 +168,9 @@ def narrowband_preset(name: str, **settings) -> NarrowbandConfig:
 
 
 def _shift_grid(cfg: NarrowbandConfig) -> np.ndarray:
-    """Total shifts of the drift trials, in channels, in order of increasing drift rate."""
+    """Total shifts of the drift trials, in channels: those given, or a grid in order of increasing drift rate."""
+    if cfg.shifts is not None:
+        return np.array(cfg.shifts)
     hi = cfg.max_drift / cfg.drift_step
     lo = -hi if cfg.min_drift is None else cfg.min_drift / cfg.drift_step
     if cfg.plan == 'stepped':
@@ -224,7 +247,7 @@ class NarrowbandSearch:
         config (NarrowbandConfig): Settings of the search.
 
     Attributes:
-        trials (dict of arrays): One entry per mask: ``drift_rate`` (mean drift, Hz/s),
+        trials (dict of arrays): One entry per mask, in the order of the masks: ``drift_rate`` (mean drift, Hz/s),
             ``drift_start`` (drift at the first integration, Hz/s), ``accel`` (Hz/s^2),
             ``shift`` and ``sag`` (channels), and ``pulse_phase`` (fraction of a period).
         bank (MaskBank): Masks; the summation axis is time and the shift axis is frequency.

@@ -90,7 +90,7 @@ def kurtosis(bank: MaskBank, x: np.ndarray, n_acc: float = 1.0, shift_offset: np
     x = np.asarray(x, dtype=np.float64)
     n = x.shape[1]
     off = np.zeros_like(x) + shift_offset + (0 if row_offset is None else np.asarray(row_offset)[:, None])
-    lengths = np.append(bank.kernel_len, 0)[bank.kernel_id]
+    _, lengths = bank.to_tracks()
     out = np.full((bank.n_mask, n), np.nan)
     for m in range(bank.n_mask):
         used = np.flatnonzero(lengths[m])

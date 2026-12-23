@@ -41,6 +41,9 @@ class MaskBank:
         rows (array): Input row read by each slice (default: slice ``s`` reads row ``s``).
         n_row (int): Number of input rows (default: enough to cover ``rows``).
 
+    The arguments are kept as attributes, with trimmed kernels. ``to_tracks`` gives the start and
+    length of every run as arrays, without a detour through the kernels.
+
     Raises:
         ValueError: If shapes disagree, an index is out of range, or a mask is empty.
     """
@@ -214,7 +217,7 @@ class MaskBank:
     def extent(self) -> tuple[int, int]:
         """(lowest start, highest end) over all masks, relative to the output index."""
         used = self.kernel_id != EMPTY
-        ends = self.starts + np.append(self.kernel_len, 0)[self.kernel_id]
+        ends = np.add(*self.to_tracks())
         return int(self.starts[used].min()), int(ends[used].max())
 
     def digest(self) -> str:
@@ -236,6 +239,19 @@ class MaskBank:
             if k != EMPTY:
                 out[s, st - lo:st - lo + self.kernels[k].size] = self.kernels[k]
         return out
+
+    def to_tracks(self) -> tuple[np.ndarray, np.ndarray]:
+        """Start and length of every mask in every slice, the inverse of ``from_tracks``.
+
+        Returns:
+            tuple of arrays: ``starts`` and ``widths``, int32, each of shape (n_mask, n_slice).
+            Mask ``m`` reads the samples ``b + starts[m, s]`` to ``b + starts[m, s] + widths[m, s] - 1``
+            of slice ``s`` for output sample ``b``. Both are 0 where a mask skips the slice. For
+            kernels that are not binary, these are the samples that the kernel covers, and the
+            weights are left out.
+        """
+        # EMPTY is -1, so it picks the zero appended to the lengths
+        return self.starts.copy(), np.append(self.kernel_len, 0)[self.kernel_id].astype(np.int32)
 
     def subset(self, index: np.ndarray) -> MaskBank:
         """Bank holding only the masks selected by ``index``."""

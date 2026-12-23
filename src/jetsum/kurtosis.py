@@ -24,7 +24,7 @@ def _track_tables(bank: MaskBank) -> tuple[np.ndarray, np.ndarray]:
     """Window length of every slice of every mask, and the mean length over the slices used."""
     if not bank.is_binary:
         raise ValueError("the spectral kurtosis is defined only for binary masks")
-    widths = np.append(bank.kernel_len, 0)[bank.kernel_id]
+    _, widths = bank.to_tracks()
     return widths, widths.sum(axis=1) / (bank.kernel_id != EMPTY).sum(axis=1)
 
 

@@ -15,6 +15,21 @@ def test_dense_round_trip(rng):
     np.testing.assert_allclose(bank.norm, again.norm)
 
 
+def test_tracks_round_trip(rng):
+    """Starts and widths come back as they were given, with zeros where a mask skips a slice."""
+    widths = rng.integers(0, 4, (30, 7))
+    widths[:, 3] = 2                                              # no mask may be empty
+    starts = rng.integers(-20, 20, widths.shape)
+    bank = MaskBank.from_tracks(starts, widths)
+    got_starts, got_widths = bank.to_tracks()
+    np.testing.assert_array_equal(got_widths, widths)
+    np.testing.assert_array_equal(got_starts, np.where(widths > 0, starts, 0))
+    assert got_starts.dtype == got_widths.dtype == np.int32
+    got_starts[:] = 99                                            # copies: the bank does not change
+    np.testing.assert_array_equal(bank.to_tracks()[0], np.where(widths > 0, starts, 0))
+    np.testing.assert_array_equal(bank.widened(3).to_tracks()[1], np.where(widths > 0, widths + 2, 0))
+
+
 def test_brute_force_matches_direct_sum(rng):
     """The definition, written out for one mask that is given as an array."""
     mask = rng.integers(0, 3, (5, 9)).astype(float)

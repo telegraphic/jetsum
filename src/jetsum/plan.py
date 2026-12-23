@@ -79,6 +79,11 @@ class EsamPlan:
         steps (list of int): Levels that are written to memory, starting at -1 (the input)
             and ending at the output. ``[-1, out]`` is brute force; ``[-1, 0, 1, ..., out]``
             is the algorithm of the paper.
+        bank (MaskBank): Masks that the plan evaluates.
+        widths (tuple of int): Boxcar widths searched. ``SearchResult.width`` is an index into it.
+        rank (cp.ndarray): Weight of each mask in the choice of the best one, or None.
+        rank_threshold (float): S/N above which ``rank`` applies. It may be changed between
+            executions.
     """
 
     def __init__(self, bank: MaskBank, n_shift: int, n_batch: int | None = None, *, dtype: str = 'float32',

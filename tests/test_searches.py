@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 
 from jetsum import (DMPlan, FRBConfig, NarrowbandConfig, NarrowbandSearch, Sweeps, dispersion_delay, find_hits,
-                    frb_preset, greedy_prune, narrowband_preset, snr_recovery)
+                    frb_preset, greedy_prune, narrowband_preset, plan_masks, snr_recovery)
 from jetsum.frb import K_DM, normalize_channels, pulse_sweeps
 from jetsum.gpu import cp
 from jetsum.narrowband import tone_sweeps, with_settings
@@ -150,6 +150,184 @@ def test_whole_channel_grid():
     m = np.argmin(np.abs(s.trials['drift_rate'] + 7 * step))         # negative drift, negative foff: to higher channels
     assert s.bank.starts[m].tolist() == [int(np.floor(7 * i / 15 + 0.5)) for i in range(16)]
     np.testing.assert_array_equal(s.bank.starts, -s.bank.starts[::-1])
+
+
+# Total shifts in no particular order, some of them not whole
+SHIFTS = np.array([3.0, -40.0, 0.0, 17.5, -2.25, 66.0])
+
+
+@pytest.mark.parametrize('foff', [2.7939677, -2.7939677])
+def test_explicit_trials(foff):
+    """Given shifts replace the grid, keep their order, and lead to the same masks as a grid does."""
+    kw = dict(n_time=16, tsamp=18.253611, foff=foff, smearing='boxcar')
+    s = NarrowbandSearch(NarrowbandConfig(shifts=SHIFTS, **kw))
+    np.testing.assert_array_equal(s.trials['shift'], SHIFTS)
+    np.testing.assert_allclose(s.trials['drift_rate'], SHIFTS * foff / (15 * 18.253611))
+    assert np.array_equal(np.sign(s.track_bank.to_tracks()[0][:, -1]), np.sign(SHIFTS))    # positive: to higher channels
+    grid = NarrowbandSearch(NarrowbandConfig(max_drift=1.0, plan='stepped', **kw))
+    again = NarrowbandSearch(NarrowbandConfig(shifts=grid.trials['shift'], **kw))
+    assert again.bank.digest() == grid.bank.digest()
+    for name, values in grid.trials.items():
+        np.testing.assert_array_equal(again.trials[name], values)
+
+
+def test_explicit_trials_with_other_settings():
+    """The order is kept through thinning, and every shift gets all sags and pulse phases."""
+    shifts = np.random.default_rng(3).permutation(np.arange(-60, 61) / 2)
+    kw = dict(shifts=shifts, **VOYAGER)
+    kept = NarrowbandSearch(NarrowbandConfig(threshold=0.9, **kw)).trials['shift']
+    index = [int(np.flatnonzero(shifts == k)[0]) for k in kept]
+    assert 10 < len(kept) < len(shifts) and index == sorted(index)
+    cfg = NarrowbandConfig(shifts=SHIFTS, max_accel=1e-3, step=2.0, pulse_period=73.0, **VOYAGER)
+    trials = NarrowbandSearch(cfg).trials
+    np.testing.assert_array_equal(trials['shift'], np.repeat(SHIFTS, len(trials['shift']) // len(SHIFTS)))
+    assert set(np.diff(np.unique(trials['sag']))) == {2.0}
+
+
+def test_config_as_key(tmp_path):
+    """Equal settings are equal and have equal hashes, whichever sequences were given."""
+    a = NarrowbandConfig(shifts=SHIFTS, lines=[0, 100], **VOYAGER)
+    b = NarrowbandConfig(shifts=SHIFTS.tolist(), lines=(0.0, 100.0), **VOYAGER)
+    assert a == b and hash(a) == hash(b) and {a: 1}[b] == 1
+    assert a != with_settings(a, shifts=SHIFTS[::-1]) and a != with_settings(a, shifts=None)
+    a.to_yaml(tmp_path / 'search.yaml')
+    assert NarrowbandConfig.from_yaml(tmp_path / 'search.yaml') == a
+    assert hash(NarrowbandConfig(**VOYAGER)) == hash(NarrowbandConfig(smearing='exact', **VOYAGER))
+
+
+@pytest.mark.parametrize('bad, message', [
+    (dict(shifts=[]), '1-D'), (dict(shifts=[[1.0, 2.0]]), '1-D'), (dict(shifts=[1.0, np.nan]), 'finite'), (dict(shifts=3.0), '1-D'),
+    (dict(shifts=SHIFTS, max_drift=1.0), 'replaces max_drift'), (dict(shifts=SHIFTS, min_drift=0.0), 'replaces min_drift'),
+    (dict(shifts=SHIFTS, plan='stepped'), 'replaces plan')])
+def test_explicit_trial_errors(bad, message):
+    with pytest.raises(ValueError, match=message):
+        NarrowbandConfig(**VOYAGER, **bad)
+
+
+def track_sums(x, shifts, smear=False, boxcar=1):
+    """S/N of drifting tones by definition: rounded tracks, widened by the drift per integration, then by a boxcar.
+
+    Args:
+        x (array): Data, shape (n_time, n_chan).
+        shifts (array): Total shift of each track, in channels.
+        smear (bool): Widen each track to the whole channels drifted in one integration.
+        boxcar (int): Width of the running sum applied afterwards.
+    """
+    n_time, n_chan = x.shape
+    out = np.empty((len(shifts), n_chan))
+    for i, shift in enumerate(shifts):
+        rate = shift / (n_time - 1)
+        width = max(int(abs(rate) + 1e-9), 1) if smear else 1
+        weights = np.convolve(np.ones(width), np.ones(boxcar))
+        total = np.zeros(n_chan)
+        for t in range(n_time):
+            at = int(np.sign(rate) * np.floor(abs(rate) * t + 0.5)) - width // 2 - boxcar // 2
+            for k, w in enumerate(weights):
+                c = np.arange(n_chan) + at + k
+                inside = (c >= 0) & (c < n_chan)
+                total[inside] += w * x[t, c[inside]]
+        out[i] = total / np.sqrt(n_time * np.sum(weights**2))
+    return out
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize('foff', [2.7939677, -2.7939677])
+@pytest.mark.parametrize('trials', [dict(max_drift=1.0), dict(max_drift=1.0, min_drift=-0.3, plan='stepped'), dict(shifts=SHIFTS)])
+def test_plane_against_direct_sums(rng, trials, foff):
+    """Trials and S/N of the drift-frequency plane, for each way to lay out the trials and two beams."""
+    s = NarrowbandSearch(narrowband_preset('unsmeared', n_time=16, tsamp=18.253611, foff=foff, **trials))
+    whole = 97                                                    # 1 Hz/s moves a tone by 97.998 channels
+    if 'shifts' not in trials:
+        expected = np.arange(-whole, whole + 1)
+        if 'plan' in trials:                                      # 16 trials spaced by 1, then by 2, 4, ... and both ends
+            half = np.concatenate([np.arange(16), 16 + 2 * np.arange(16), 48 + 4 * np.arange(13)])
+            expected = np.unique(np.concatenate([-half[half <= 29], half, [-29, whole]]))
+        np.testing.assert_array_equal(s.trials['shift'], expected * np.sign(foff))
+    x = rng.normal(size=(16, 2, 600)).astype('f4')
+    plane = s.plan(600, 2, output='plane', flags='estimate')(cp.asarray(x)).get()
+    for beam in range(2):
+        np.testing.assert_allclose(plane[:, beam], track_sums(x[:, beam], s.trials['shift']), atol=1e-5)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize('boxcar', [1, 2, 5, 16])
+def test_plane_of_matched_filter(rng, boxcar):
+    """Every trial of a boxcar combined with the smearing correction, for even and odd widths."""
+    s = NarrowbandSearch(NarrowbandConfig(max_drift=2.0, plan='stepped', smearing='boxcar', **VOYAGER))
+    x = rng.normal(size=(16, 600)).astype('f4')
+    plane = plan_masks(s.bank.widened(boxcar), 600, normalize=True, flags='estimate')(cp.asarray(x)).get()
+    assert s.bank.kernel_len.max() > 5
+    np.testing.assert_allclose(plane, track_sums(x, s.trials['shift'], smear=True, boxcar=boxcar), atol=2e-5)
+
+
+@pytest.fixture(scope='module')
+def observation():
+    """Power in two beams with a bandpass slope and a gain drift: raw, and normalized with the offsets that the SK needs."""
+    rng, n_acc, n_chan = np.random.default_rng(4), 102, 2**15
+    cfg = NarrowbandConfig(**VOYAGER)
+    # Channel, drift rate (Hz/s), S/N and width of each tone. All are steady, and only in the first beam
+    tones = [(5000, 0.0, 80.0, 1), (14000, 1.5, 80.0, 1), (25000, -3.0, 120.0, 12)]
+    power = rng.gamma(n_acc, size=(16, 2, n_chan)) / np.sqrt(n_acc)                  # noise of 1 about a level of 10.1
+    for channel, drift, snr, width in tones:
+        copies = [dict(channel=channel - width // 2 + k, drift=drift, snr=snr / np.sqrt(width)) for k in range(width)]
+        power[:, 0] += narrowband_vector(cfg, n_chan, copies, noise=0.0)[:, 0]
+    level = np.sqrt(n_acc) * np.linspace(1.0, 1.05, 16)[:, None]                     # the gain drifts by 5 %
+    row = np.broadcast_to(level - level.mean(), (16, 2))
+    power += row[:, :, None]
+    bandpass = np.linspace(1, 2, n_chan)
+    x = power - level.mean() - row[:, :, None]
+    # What a pipeline keeps from its normalization: level / scale of each channel, and the level of each integration
+    offsets = dict(n_acc=n_acc, shift_offset=np.full((2, n_chan), level.mean(), 'f4'), row_offset=row.T.astype('f4'))
+    return cfg, tones, power * bandpass, bandpass, x.astype('f4'), offsets
+
+
+@pytest.mark.gpu
+def test_kurtosis_plane_of_normalized_data(observation):
+    """The offsets restore the power, and the SK follows the one-channel track whatever the smearing."""
+    cfg, _, power, bandpass, x, offsets = observation
+    part = slice(4000, 6000)
+    cut = {**offsets, 'shift_offset': offsets['shift_offset'][:, part]}
+    planes = []
+    for smearing in (False, 'boxcar', True):
+        s = NarrowbandSearch(with_settings(cfg, max_drift=1.0, smearing=smearing))
+        with plan_masks(s.track_bank, 2000, 2, output='plane', flags='estimate') as plan:
+            planes.append(plan.kurtosis(cp.asarray(x[:, :, part]), **cut).get())
+    np.testing.assert_array_equal(planes[0], planes[1])
+    np.testing.assert_array_equal(planes[0], planes[2])
+    shifts = s.trials['shift']
+    # From the power itself, along tracks that stay inside the band
+    y = (power / bandpass)[:, :, part]
+    c = np.arange(200, 1800)
+    for i in range(0, len(shifts), 13):
+        offset = np.sign(shifts[i]) * np.floor(np.abs(shifts[i]) * np.arange(16) / 15 + 0.5)
+        track = np.stack([y[t][:, c + int(offset[t])] for t in range(16)])
+        sk = (102 * 16 + 1) / 15 * (16 * np.sum(track**2, axis=0) / np.sum(track, axis=0)**2 - 1)
+        np.testing.assert_allclose(planes[0][i][:, c], sk, atol=3e-3, rtol=3e-3)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize('smearing', [True, 'boxcar'])
+def test_hits_of_several_widths(observation, smearing):
+    """Channel, drift rate, width and SK of the hits of a matched filter, from arrays alone."""
+    cfg, tones, _, _, x, offsets = observation
+    s = NarrowbandSearch(narrowband_preset('matched', smearing=smearing, **VOYAGER))
+    x = cp.asarray(x)
+    with s.plan(x.shape[2], 2, flags='estimate', rank_threshold=12.0) as plan:
+        hits = find_hits(plan(x), 12.0, int(np.diff(s.bank.extent)[0]), plan.widths)
+    sk = s.kurtosis(x, hits, **offsets)
+    order = np.argsort(hits['channel'])
+    assert len(order) == 3 and np.all(hits['beam'] == 0)
+    # A boxcar covers `width` channels from the channel of the hit: report the middle one
+    centre = (hits['channel'] + hits['width'] // 2)[order]
+    np.testing.assert_allclose(centre, [t[0] for t in tones], atol=8)
+    np.testing.assert_allclose(s.trials['drift_rate'][hits['mask'][order]], [t[1] for t in tones], atol=0.07)
+    assert hits['width'][order[0]] == 1 and hits['width'][order[2]] in (8, 16)
+    assert np.all(hits['snr'][order] > 0.7 * np.array([t[2] for t in tones]))
+    # The same numbers as in the plane of all trials
+    with plan_masks(s.track_bank, x.shape[2], 2, output='plane', flags='estimate') as plan:
+        plane = plan.kurtosis(x, **offsets)
+        np.testing.assert_allclose(sk[order], plane[hits['mask'][order], 0, centre].get(), rtol=5e-3, atol=2e-3)
+    assert sk[order[0]] < 0.5                                     # steady, although the gain drifts
 
 
 def test_stepped_plan():
