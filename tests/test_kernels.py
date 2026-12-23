@@ -101,6 +101,88 @@ def test_search_output(rng, n_width, variant):
         np.testing.assert_allclose(picked, cube.max(axis=(0, 1)), rtol=1e-4, atol=1e-4)
 
 
+@pytest.mark.parametrize('n_width', [1, 2, 6, 11])
+@pytest.mark.parametrize('variant', ['direct', 'shared'])
+@pytest.mark.parametrize('ranked', [True, False])
+def test_joint_output(rng, n_width, variant, ranked):
+    """One pass gives exactly the results of a ranked search one sample wide and a search of all widths."""
+    bank, n, widths = random_bank(rng), 700, tuple(2**i for i in range(n_width))
+    x = rng.normal(size=(bank.n_row, 3, n)).astype('f4')
+    x[:, :, 200:260] += 1
+    x = cp.asarray(x)
+    out = plan_masks(bank, n, steps=[-1, _out(bank)]).tree.out_level
+    kw = dict(steps=[-1, 1, out], tuning={'variant': variant, 'block': 128}, tile=300)
+    rank = dict(rank=rng.uniform(0.2, 1, bank.n_mask), rank_threshold=2.0) if ranked else {}
+    plan = plan_masks(bank, n, 3, output='both', widths=widths, **rank, **kw)
+    got = plan(x)
+    expected = {'narrow': plan_masks(bank, n, 3, output='max', **rank, **kw)(x),
+                'wide': plan_masks(bank, n, 3, output='max', widths=widths, **kw)(x)}
+    for name, result in expected.items():
+        for a, b in zip(getattr(got, name), result):
+            assert a.shape == (3, n)
+            # The groups of the shared variant depend on the widths, and with them the rounding
+            cp.testing.assert_allclose(a, b, rtol=1e-5, atol=1e-5 if a.dtype == np.float32 else 0)
+    if ranked:
+        plan.rank_threshold = 50.0                           # nothing is above it: S/N alone decides
+        by_value = plan_masks(bank, n, 3, output='max', **kw)(x)
+        cp.testing.assert_array_equal(plan(x).narrow.mask, by_value.mask)
+
+
+@pytest.mark.parametrize('n_width', [1, 4, 10])
+@pytest.mark.parametrize('kwargs', [dict(tuning={'variant': 'direct'}), dict(tuning={'variant': 'shared'}, tile=400),
+                                    dict(steps='brute'), dict(mode='valid')])
+def test_valid_samples(rng, n_width, kwargs):
+    """The S/N refers to the noise of the valid samples, and decides which mask is best."""
+    bank = random_bank(rng, binary=True)
+    n, widths = 1300, tuple(2**i for i in range(n_width))
+    valid = np.ones((bank.n_row, 2, n), bool)
+    for b in range(2):                                        # the end of the second beam is complete
+        for t, i in zip(rng.integers(0, bank.n_row, 12), rng.integers(0, 600, 12)):
+            valid[t:t + 6, b, i:i + 40] = False
+    x = rng.normal(size=valid.shape).astype('f4') * valid
+    if kwargs.get('steps') == 'brute':
+        kwargs = dict(steps=[-1, plan_masks(bank, n, steps=[-1, _out(bank)]).tree.out_level])
+    plan = plan_masks(bank, n, 2, output='both', widths=widths, **kwargs)
+    result = plan(cp.asarray(x), valid=cp.asarray(valid))
+    where = slice(plan.out_start, plan.out_start + plan.n_out)
+    pad = lambda a: np.pad(a.astype('f4'), ((0, 0), (0, widths[-1])))   # noqa: E731
+    for b in range(2):
+        total, count = (np.pad(np.cumsum(brute_force(bank, pad(a[:, b])), axis=1), ((0, 0), (1, 0))) for a in (x, valid))
+        cube = []
+        for i, w in enumerate(widths):
+            snr = (total[:, w:w + n] - total[:, :n]) / boxcar_norms(bank, widths)[:, i:i + 1]
+            part = (count[:, w:w + n] - count[:, :n]) / (bank.n_cells * w)[:, None]
+            cube.append(np.where(part > 0.5 - 1e-9, snr / np.sqrt(np.maximum(part, 0.5)), 0)[:, where])
+        cube = np.stack(cube, axis=1)
+        np.testing.assert_allclose(result.wide.snr[b].get(), cube.max(axis=(0, 1)), rtol=1e-4, atol=1e-4)
+        np.testing.assert_allclose(result.narrow.snr[b].get(), cube[:, 0].max(axis=0), rtol=1e-4, atol=1e-4)
+        picked = cube[result.wide.mask[b].get(), result.wide.width[b].get(), np.arange(plan.n_out)]
+        np.testing.assert_allclose(picked, cube.max(axis=(0, 1)), rtol=1e-4, atol=1e-4)
+
+
+def test_valid_mask_without_gaps_changes_nothing(rng):
+    bank = random_bank(rng, binary=True)
+    x = cp.asarray(rng.normal(size=(bank.n_row, 900)).astype('f4'))
+    plan = plan_masks(bank, 900, output='max', widths=(1, 2, 4), mode='valid')
+    before = plan.workspace_bytes
+    for a, b in zip(plan(x), plan(x, valid=cp.ones(x.shape, bool))):
+        cp.testing.assert_array_equal(a, b)
+    assert plan.workspace_bytes == before                     # nothing was missing, so nothing was allocated
+
+
+def test_valid_arguments(rng):
+    bank = random_bank(rng, binary=True)
+    x, valid = cp.zeros((bank.n_row, 300), 'f4'), cp.ones((bank.n_row, 300), bool)
+    with pytest.raises(ValueError, match='normalized search'):
+        plan_masks(bank, 300)(x, valid=valid)
+    plan = plan_masks(bank, 300, output='max')
+    for bad in (valid[:, :-1], valid.astype('f4'), valid.get()):
+        with pytest.raises(ValueError, match='valid must be a boolean'):
+            plan(x, valid=bad)
+    with pytest.raises(ValueError, match='min_valid'):
+        plan(x, valid=valid, min_valid=0)
+
+
 def test_boxcar_norms_match_noise(rng):
     """S/N of pure noise has unit variance for every width, although kernels overlap."""
     bank = random_bank(rng, n_mask=4)

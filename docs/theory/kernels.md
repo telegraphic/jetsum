@@ -50,6 +50,22 @@ The best mask can also be chosen by S/N times a weight for each mask (`rank`). T
 rank before all masks below it. The kernel compares a single number: the weighted S/N above the threshold, which is positive, and the S/N minus the
 threshold below it, which is not. The second kernel recovers the S/N from this number, so no further array is needed.
 
+With `output='both'`, the last step keeps two maxima: one over masks at a width of one sample, to which `rank` applies, and one over all masks
+and widths by S/N. The sums at a width of one sample are the first stage of the doubling, so the second maximum costs only a comparison per mask.
+
+## Missing samples
+
+Blanked samples are zero, so they lower the S/N of the masks that cross them. If `valid` is given, the steps are also run on the validity
+mask, which counts the valid samples $n$ under each mask of $N$ samples. The last step reads both sources and multiplies the S/N by
+$\sqrt{N/n}$ before it compares masks. For running sums of width $w$ the counts are summed in the same way, so $n/N$ is the fraction of the
+filter's total weight on valid samples. The noise depends on the squared weights instead, so the S/N is then approximate, unless the same fraction is
+missing at every position across the filter.
+
+The counts need pools of their own, and the last step twice the shared memory. If its groups no longer fit, it uses the direct variant. Tiles
+whose masks reach only valid samples skip all this. For 2^20 channels, 193 trials and 2 boxcar widths, a search took 20 ms without a validity mask, 28 ms with one blanked
+strip and 39 ms with blanked strips throughout the band (NVIDIA RTX A4500). Of the 26 ms that it took with no sample missing, about 6 ms were
+spent on the tiles at the ends of the band, whose masks reach outside the data, and on the search for incomplete tiles.
+
 ## Spectral kurtosis
 
 The spectral kurtosis of a track depends on the sum of its samples and on the sum of their squares. For all masks, the plan is

@@ -845,7 +845,7 @@ def plan_masks(bank: MaskBank, n_shift: int, n_batch: int | None = None, **kwarg
         max_workspace (int): Limit on workspace memory in bytes (default: half of the free GPU
             memory, up to 8 GiB). Problems are split into tiles along the shift axis to fit.
         tile (int): Tile width in samples (default: chosen by the planner).
-        rank (array): With ``output='max'``, a positive weight for each mask. Masks whose S/N
+        rank (array): With ``output='max'`` or 'both', a positive weight for each mask. Masks whose S/N
             exceeds ``rank_threshold`` are then compared by S/N times weight instead of by S/N.
             The S/N that is returned stays that of the chosen mask. Use this where a wide mask
             and a narrow one collect the same signal, and the narrow one describes it better.

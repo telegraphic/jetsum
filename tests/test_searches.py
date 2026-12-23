@@ -47,7 +47,102 @@ def test_snr_quantisation_is_optimal(rng):
         assert s.snr(i, best, np.array([i]))[0, 0] >= top - 1e-6
 
 
+def mean_snr(s, first, width, n_start=16):
+    """S/N of each signal averaged over starting positions within a sample, at the best shift for each."""
+    out = 0
+    for p in (np.arange(n_start) + 0.5) / n_start - 0.5:
+        moved = Sweeps(s.lo + p, s.hi + p, s.active)
+        power = [moved.power_before(slice(None), first + d + width) - moved.power_before(slice(None), first + d)
+                 for d in range(-2, 3)]
+        out = out + np.max(np.sum(power, axis=2), axis=0) / n_start
+    return out / np.sqrt(np.sum(width * s.active, axis=1))
+
+
+def test_mean_masks_are_optimal(rng):
+    """No other mask, tried exhaustively, has a higher S/N averaged over starting positions."""
+    from itertools import product
+    lo = rng.uniform(5, 6, (12, 3))
+    s = Sweeps(lo, lo + rng.uniform(0, 3.5, lo.shape))
+    first, last = s.edges('mean')
+    runs = [(a, w) for a in range(3, 8) for w in range(1, 6)]
+    every = np.array(list(product(runs, repeat=3)))                     # (mask, slice, start and width)
+    for i in range(len(lo)):
+        many = Sweeps(np.repeat(s.lo[i:i + 1], len(every), axis=0), np.repeat(s.hi[i:i + 1], len(every), axis=0))
+        top = mean_snr(many, every[..., 0], every[..., 1]).max()
+        one = Sweeps(s.lo[i:i + 1], s.hi[i:i + 1])
+        # The range of starting positions is tried in steps of 1/8 sample, so allow a small loss
+        assert mean_snr(one, first[i:i + 1], (last - first + 1)[i:i + 1])[0] >= 0.995 * top
+
+
+def test_mean_masks_of_long_sweeps(rng):
+    """The samples in the middle of long sweeps are kept, and slices that are off stay empty."""
+    lo = rng.uniform(-50, 50, (20, 8))
+    s = Sweeps(lo, lo + rng.uniform(5, 40, lo.shape), rng.random(lo.shape) > 0.3)
+    first, last = s.edges('mean')
+    on = s.active
+    assert np.all(np.abs(first - s.lo)[on] < 2.5) and np.all(np.abs(last + 1 - s.hi)[on] < 2.5)
+    assert np.array_equal(s.masks('mean').kernel_id >= 0, on)
+    with pytest.raises(ValueError, match='quantise'):
+        s.masks('median')
+
+
 # ---------------------------------------------------------------- narrowband
+def test_exact_masks_suit_all_starting_positions():
+    """Whole numbers of channels per integration need no extra channel, and slower drifts keep their gain."""
+    kw = dict(n_time=16, tsamp=1.0, foff=1.0, max_drift=9.0)
+    exact, boxcar = (NarrowbandSearch(NarrowbandConfig(smearing=v, **kw)) for v in ('exact', 'boxcar'))
+    s = tone_sweeps(exact.config, exact.trials['shift'])
+    snr, ref = (mean_snr(s, b.starts, b.kernel_len[b.kernel_id]) for b in (exact.bank, boxcar.bank))
+    ratio, crossed = snr / ref, np.abs(exact.trials['shift']) / 15
+    assert ratio.min() > 0.999
+    for n in (2, 4, 8):
+        width = exact.bank.kernel_len[exact.bank.kernel_id[np.isclose(crossed, n)]]
+        assert width.shape == (2, 16) and np.all(width == n)
+    assert ratio[np.isclose(crossed, 28 / 15)] == pytest.approx(1.2, abs=0.02)
+    # Opposite drifts have mirrored masks
+    ends = exact.bank.starts + exact.bank.kernel_len[exact.bank.kernel_id] - 1
+    fast = crossed >= 1
+    np.testing.assert_array_equal(exact.bank.starts[fast], -ends[::-1][fast])
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize('n_boxcar, floor, mean', [(1, 0.96, 1.008), (4, 0.97, 1.003)])
+def test_exact_smearing_against_boxcar(n_boxcar, floor, mean):
+    """S/N without noise of tones at 8 starting positions, chosen as hyperseti does, against its own correction."""
+    kw = dict(max_drift=4.5, plan='stepped', rank='mean', n_boxcar=n_boxcar, **VOYAGER)
+    rates, start = np.arange(0.05, 4.0, 0.05), (np.arange(8) + 0.5) / 8 - 0.5
+    snr = {}
+    for smearing in ('exact', 'boxcar'):
+        search = NarrowbandSearch(NarrowbandConfig(smearing=smearing, **kw))
+        s = tone_sweeps(search.config, np.repeat(rates * search.config.span / VOYAGER['foff'], 8))
+        offset = np.tile(start, len(rates))[:, None]
+        s = Sweeps(s.lo + offset, s.hi + offset)
+        x = 25 * np.stack([s.render(i, 1024, 512) for i in range(len(s))], axis=1)       # S/N 100 before smearing
+        found = search.plan(1024, len(s), output='both', flags='estimate', rank_threshold=8.0)(cp.asarray(x))
+        score = cp.where(found.narrow.snr > 8, found.narrow.snr * cp.asarray(search.rank_weights)[found.narrow.mask], 0)
+        peak = cp.take_along_axis(found.narrow.snr, score.argmax(axis=1)[:, None], axis=1)[:, 0]
+        if n_boxcar > 1:
+            peak = cp.maximum(peak, found.wide.snr.max(axis=1))
+        snr[smearing] = peak.get().reshape(-1, 8).mean(axis=1)
+    ratio = snr['exact'] / snr['boxcar']
+    assert ratio.min() > floor and ratio.mean() > mean and ratio.max() > 1.04, (ratio.min(), ratio.mean(), ratio.max())
+
+
+@pytest.mark.gpu
+def test_joint_plan_equals_two_plans():
+    """The two results that hyperseti needs, from one pass."""
+    s = NarrowbandSearch(narrowband_preset('matched', max_drift=4.0, plan='stepped', smearing='exact', **VOYAGER))
+    x = np.random.default_rng(6).normal(size=(16, 2, 20_000)).astype('f4')
+    x[:, 0, 5000:5040] += 3
+    x[:, 1, 9000] += 9
+    x = cp.asarray(x)
+    kw = dict(flags='estimate', rank_threshold=8.0)
+    joint = s.plan(20_000, 2, output='both', **kw)(x)
+    for got, plan in ((joint.narrow, s.plan(20_000, 2, widths=(1,), **kw)), (joint.wide, s.plan(20_000, 2, rank=None, **kw))):
+        for a, b in zip(got, plan(x)):
+            cp.testing.assert_array_equal(a, b)
+
+
 def test_hyperseti_grid():
     s = NarrowbandSearch(narrowband_preset('hyperseti', max_drift=0.5, **VOYAGER))
     step = 2.7939677 / (15 * 18.253611)

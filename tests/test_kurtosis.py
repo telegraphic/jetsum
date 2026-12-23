@@ -132,6 +132,17 @@ def test_best_masks(rng, tracks):
 
 
 @pytest.mark.gpu
+def test_joint_results(rng, tracks):
+    """Either result of a joint search can be followed."""
+    x = cp.asarray(noise(rng, 16, 300, n_batch=2)[0])
+    joint = plan_masks(tracks, 300, 2, output='both', widths=(1, 2), flags='estimate')
+    alone = plan_masks(tracks, 300, 2, output='max', flags='estimate')
+    result = joint(x)
+    cp.testing.assert_allclose(joint.kurtosis(x, result.narrow, n_acc=N_ACC), alone.kurtosis(x, alone(x), n_acc=N_ACC))
+    assert joint.kurtosis(x, result.wide, n_acc=N_ACC).shape == (2, 300)
+
+
+@pytest.mark.gpu
 def test_rejected_arguments(rng, tracks, wide):
     x = cp.zeros((16, 200), 'f4')
     with pytest.raises(ValueError, match='one sample per slice'):

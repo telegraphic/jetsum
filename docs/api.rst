@@ -23,6 +23,8 @@ Plans
 
 .. autoclass:: jetsum.SearchResult
 
+.. autoclass:: jetsum.JointResult
+
 .. autofunction:: jetsum.plan.boxcar_norms
 
 .. autofunction:: jetsum.kurtosis_at
@@ -100,6 +102,8 @@ Signal model and thinning
 .. autofunction:: jetsum.snr_recovery
 
 .. autofunction:: jetsum.narrowband.tone_sweeps
+
+.. autofunction:: jetsum.narrowband.exact_masks
 
 Test vectors and benchmarks
 ---------------------------

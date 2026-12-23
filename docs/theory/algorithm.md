@@ -110,3 +110,12 @@ Masks, simulated data and S/N estimates for both kinds of search are derived fro
 
 With `quantise='all'`, a mask includes every sample that the signal touches, as in the paper. With `'snr'`, samples at the ends of the
 interval are left out if they contain less signal than their noise is worth, which raises the S/N of the mask.
+
+Both choices assume a signal that starts at a known position within a sample. With `'mean'`, the mask has the highest S/N averaged over
+starting positions. For any one mask, the average S/N over a range of positions equals the S/N of the average signal, so the best mask
+simply holds the samples in which the average signal is strongest. A sweep of exactly two samples shows the difference. If it starts at the centre
+of a sample it touches three, and `'snr'` keeps all three. On average over starting positions, a mask of two samples gives 7 % more S/N.
+
+Drifting tones use `'mean'` where they cross at least one channel per integration, and `'snr'` where they drift more slowly. In a slow drift the
+average mask is wider, but the extra width is not needed: tracks at neighbouring drift rates move to the next channel at different times, and one of
+them usually suits the starting position.

@@ -2,6 +2,28 @@
 
 Notable changes to `jetsum` are recorded here, newest first. Versions follow [semantic versioning](https://semver.org).
 
+## Unreleased
+
+### Added
+
+- **`output='both'`** for `plan_masks` and `NarrowbandSearch.plan` returns a `JointResult` of two `SearchResult` tuples from one pass over the masks:
+  `narrow`, the best trial one channel wide, chosen by `rank`, and `wide`, the best trial and boxcar width by S/N. The results are those of two plans with
+  `output='max'`. For 2^20 channels, 193 trials and 2 widths this takes 21 ms instead of 41 ms, and 241 MiB instead of 432 MiB (NVIDIA RTX A4500).
+- **Blanked samples**: `EsamPlan.execute` accepts `valid`, a boolean array that marks the valid samples, and `min_valid`. The S/N then refers to the
+  noise of the valid samples while the best trial is chosen, also at the edges of the band. Only tiles with missing samples are evaluated twice, so a
+  search takes up to twice as long. The plan's workspace doubles when it first meets a missing sample.
+- `Sweeps.masks('mean')` and `Sweeps.edges`: binary masks with the highest S/N averaged over starting positions within a sample.
+
+### Changed
+
+- **Exact smearing masks (`smearing=True` or `'exact'`) suit tones that start anywhere in a channel**, not only at its centre. This changes the masks of
+  trials that drift by at least one channel per integration, and so the S/N of hits. The S/N averaged over starting positions used to fall to 0.88 of
+  that of `smearing='boxcar'` at drifts of 2, 4 and 8 channels per integration. It now stays within about 2 % of it in a search with four boxcar widths.
+  With one width, it does so except in a few intervals of 0.01 Hz/s or less, where it is up to 5 % lower. The mean gain over `boxcar` rises
+  from 0.9 % to 1.1 % for one width and from 0.2 % to 0.4 % for four (16 integrations of 18.25 s, 2.79 Hz channels, 0 to 4 Hz/s).
+  - With `threshold`, thinning keeps up to 14 % fewer trials, for the same recovered S/N to within 0.4 %.
+  - The masks of version 0.4.0 are still available as `tone_sweeps(...).masks('snr')`. Dispersed pulse searches are not affected.
+
 ## 0.4.0 (2026-12-24)
 
 ### Changed
