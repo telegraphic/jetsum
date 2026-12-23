@@ -49,7 +49,7 @@ CASES: dict[str, Case] = {
     'frb_boxcar': Case('FRB, as above, 6 boxcar widths', lambda: _frb(**_PAPER), 2**16, widths=(1, 2, 4, 8, 16, 32)),
     'frb_chime': Case('FRB, 400-800 MHz, 1024 chan', lambda: _frb(band='chime', dm_max=100.0, downsample=False), 2**16),
     'drift_linear': Case('Drift, 16 int., unsmeared',
-                         lambda: NarrowbandSearch(narrowband_preset('hyperseti', max_drift=4.0, **_BL)).bank, 2**20),
+                         lambda: NarrowbandSearch(narrowband_preset('unsmeared', max_drift=4.0, **_BL)).bank, 2**20),
     'drift_smeared': Case('Drift, 16 int., smeared, thinned',
                           lambda: NarrowbandSearch(narrowband_preset('smeared', max_drift=4.0, **_BL)).bank, 2**20),
     'drift_128': Case('Drift, 128 int., unsmeared', lambda: NarrowbandSearch(

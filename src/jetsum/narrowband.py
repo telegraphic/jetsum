@@ -32,11 +32,14 @@ class NarrowbandConfig(ConfigMixin):
         smearing (bool or str): Widen the mask in each integration to the channels that the tone
             crosses during it. True or 'exact' finds them from the position of the tone at the
             start and end of each integration, for the best S/N averaged over the position within
-            a channel at which the tone starts (see ``exact_masks``). 'boxcar' is hyperseti's
-            correction: a track of one channel per integration, widened to the whole number of
-            channels that the tone drifts in one integration. False sums one channel per integration.
+            a channel at which the tone starts (see ``exact_masks``). 'boxcar' widens a track of
+            one channel per integration, centred, to the number of channels that the tone drifts in
+            one integration, rounded down but at least one. On a straight track, every integration
+            has the same width. False sums one channel per integration.
         plan (str): Drift trials: 'optimal' (every whole-channel shift, times ``step``) or
-            'stepped' (hyperseti's plan, in which the step doubles every ``n_time`` trials).
+            'stepped' (whole-channel shifts whose spacing doubles every ``n_time`` trials, counted
+            from zero drift). At high drift rates smearing widens the masks, and larger steps then
+            lose little S/N.
         step (float): Spacing of candidate trials, in channels.
         threshold (float): Thin the candidates, keeping at least this fraction of the S/N of
             each candidate's own mask (see ``jetsum.signals.greedy_prune``). None keeps all.
@@ -45,10 +48,10 @@ class NarrowbandConfig(ConfigMixin):
             combination is normalized by its own noise.
         rank (str): How the best trial of a channel is chosen among those above the detection
             threshold. 'snr' takes the highest S/N. 'mean' takes the highest S/N divided by
-            the square root of the smearing width, as hyperseti does. A signal wider than the
-            widest boxcar otherwise ends up at high drift rates, where the masks are widest.
+            the square root of the smearing width. A signal wider than the widest boxcar
+            otherwise ends up at high drift rates, where the masks are widest.
         kurtosis (str): Spectral kurtosis (SK) reported for each hit (see ``jetsum.kurtosis``).
-            'track' follows one channel per integration, like hyperseti's ``ddsk``. 'mask' uses
+            'track' follows one channel per integration, whatever the smearing. 'mask' uses
             all the power that the mask and the boxcar collect in each integration. None skips it.
         pulse_period (float): Period of a pulsed beacon, s. None means a continuous tone.
         pulse_duty (float): Fraction of the period for which the beacon is on.
@@ -117,9 +120,9 @@ class NarrowbandConfig(ConfigMixin):
 
 #: Starting points for common searches; pass any other setting as a keyword.
 NARROWBAND_PRESETS: dict[str, dict] = {
-    # The same trials and sums as hyperseti's brute-force dedoppler with plan='optimal'
-    'hyperseti': dict(smearing=False),
-    # hyperseti's matched filter: smearing correction and boxcars of up to 32 channels combined
+    # One channel per integration for every whole-channel shift: a plain sum along each track
+    'unsmeared': dict(smearing=False),
+    # Matched filter: smearing correction and boxcars of up to 32 channels combined
     'matched': dict(smearing='boxcar', n_boxcar=6, rank='mean', kurtosis='track'),
     # Straight tracks with drift smearing matched in every integration, thinned to 95 % of the S/N
     'smeared': dict(smearing=True, step=0.5, threshold=0.95),
@@ -134,7 +137,7 @@ def narrowband_preset(name: str, **settings) -> NarrowbandConfig:
     """Configuration from ``NARROWBAND_PRESETS``, with any setting overridden by keyword.
 
     Args:
-        name (str): 'hyperseti', 'matched', 'smeared', 'accelerated' or 'pulsed'.
+        name (str): 'unsmeared', 'matched', 'smeared', 'accelerated' or 'pulsed'.
         **settings: Any ``NarrowbandConfig`` setting. ``n_time``, ``tsamp`` and ``foff`` are
             required.
     """
@@ -255,7 +258,7 @@ class NarrowbandSearch:
                 active = None if active is None else active[keep]
         i = np.arange(cfg.n_time)
         offset = _track(cfg, shift, sag, i)
-        # Round half away from zero, as hyperseti does, so that +/- drift are symmetric
+        # Round half away from zero, so that the tracks of opposite drift rates mirror each other
         starts = (np.sign(offset) * np.floor(np.abs(offset) + 0.5)).astype(np.int64)
         on = np.ones(starts.shape, int) if active is None else active.astype(int)
         track = MaskBank.from_tracks(starts, on)
@@ -298,7 +301,7 @@ class NarrowbandSearch:
         return 1 / np.sqrt(self.bank.n_cells / used)
 
     def plan(self, n_chan: int, n_beam: int | None = 1, output: str = 'max', **kwargs) -> EsamPlan:
-        """Plan the search for data of shape (n_time, n_beam, n_chan), hyperseti's axis order.
+        """Plan the search for data of shape (n_time, n_beam, n_chan).
 
         Args:
             n_chan (int): Channels per gulp.

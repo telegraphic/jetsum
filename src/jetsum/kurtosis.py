@@ -1,4 +1,4 @@
-"""Spectral kurtosis (SK) along tracks: hyperseti's de-dopplered spectral kurtosis, ``ddsk``.
+"""Spectral kurtosis (SK) along tracks, also called the de-dopplered spectral kurtosis.
 
 A mask sums the power along a track. The SK says how that power is spread over the slices::
 

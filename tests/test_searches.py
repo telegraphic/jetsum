@@ -108,7 +108,7 @@ def test_exact_masks_suit_all_starting_positions():
 @pytest.mark.gpu
 @pytest.mark.parametrize('n_boxcar, floor, mean', [(1, 0.96, 1.008), (4, 0.97, 1.003)])
 def test_exact_smearing_against_boxcar(n_boxcar, floor, mean):
-    """S/N without noise of tones at 8 starting positions, chosen as hyperseti does, against its own correction."""
+    """S/N without noise of tones at 8 starting positions, with trials ranked by S/N per smearing channel."""
     kw = dict(max_drift=4.5, plan='stepped', rank='mean', n_boxcar=n_boxcar, **VOYAGER)
     rates, start = np.arange(0.05, 4.0, 0.05), (np.arange(8) + 0.5) / 8 - 0.5
     snr = {}
@@ -130,7 +130,7 @@ def test_exact_smearing_against_boxcar(n_boxcar, floor, mean):
 
 @pytest.mark.gpu
 def test_joint_plan_equals_two_plans():
-    """The two results that hyperseti needs, from one pass."""
+    """One pass gives the results of two plans: one channel wide with a rank, and all widths by S/N."""
     s = NarrowbandSearch(narrowband_preset('matched', max_drift=4.0, plan='stepped', smearing='exact', **VOYAGER))
     x = np.random.default_rng(6).normal(size=(16, 2, 20_000)).astype('f4')
     x[:, 0, 5000:5040] += 3
@@ -143,8 +143,8 @@ def test_joint_plan_equals_two_plans():
             cp.testing.assert_array_equal(a, b)
 
 
-def test_hyperseti_grid():
-    s = NarrowbandSearch(narrowband_preset('hyperseti', max_drift=0.5, **VOYAGER))
+def test_whole_channel_grid():
+    s = NarrowbandSearch(narrowband_preset('unsmeared', max_drift=0.5, **VOYAGER))
     step = 2.7939677 / (15 * 18.253611)
     np.testing.assert_allclose(np.diff(s.trials['drift_rate']), step)
     m = np.argmin(np.abs(s.trials['drift_rate'] + 7 * step))         # negative drift, negative foff: to higher channels
@@ -217,7 +217,7 @@ def test_tone_recovery(signal, extra):
 
 
 def test_boxcar_smearing_masks():
-    """hyperseti's correction: the one-channel track widened to the whole channels drifted per integration."""
+    """The one-channel track widened to the whole channels drifted per integration."""
     s = NarrowbandSearch(NarrowbandConfig(n_time=16, tsamp=1.0, foff=1.0, max_drift=5.0, smearing='boxcar'))
     width = s.bank.kernel_len[s.bank.kernel_id]
     expected = np.maximum(np.abs(s.trials['shift']).astype(int) // 15, 1)
