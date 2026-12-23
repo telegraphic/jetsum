@@ -22,6 +22,8 @@ kernel contains only the code its step needs:
     RANK        with REDUCE: choose between products above a threshold by a weighted value
     JOINT       with REDUCE: keep two maxima, one over products at a width of one sample, to which
                 RANK applies, and one over products and all widths, always by value
+    VALID       with REDUCE: evaluate every product on a second source as well, which counts the
+                valid samples, and normalize the value by the noise of those samples alone
 
 Layout. The pool holds rows of different lengths. Row r covers shifts [t0 + lo[r],
 t0 + W + hi[r]) of the current tile, wide enough for everything that reads it, so reads from
@@ -209,7 +211,12 @@ __device__ __forceinline__ void product(const in_t* __restrict__ src, const floa
 #define GROUP_PARAMS const int* __restrict__ g_prod, const int* __restrict__ g_win, const int* __restrict__ w_id, \
                      const int* __restrict__ w_off, const int* __restrict__ w_extra, \
                      const int* __restrict__ w_avail, const int* __restrict__ w_pos,
-#define SMEM_DECL __shared__ float smem[SMEM]; \
+#ifdef VALID
+#define SMEM_ALL (2 * SMEM)                        // the second half holds the windows of the counts
+#else
+#define SMEM_ALL SMEM
+#endif
+#define SMEM_DECL __shared__ float smem[SMEM_ALL]; \
                   const Groups G = {g_prod, g_win, w_id, w_off, w_extra, w_avail, w_pos};
 #endif
 
@@ -272,6 +279,18 @@ void esam_gather(const in_t* __restrict__ src, float* __restrict__ dst,
 #define KEY(x, p) (x)
 #define RANK_PARAMS
 #endif
+#ifdef VALID
+#define VALID_PARAMS , const in_t* __restrict__ src_valid, const float* __restrict__ n_full, const float min_valid
+// Value of a product with n of its n_full samples valid. The others are zero, so the sum only needs
+// the noise of the valid ones. Products with too few of them are out of the running.
+__device__ __forceinline__ float corrected(const float y, const float n, const float n_full, const float min_valid)
+{
+    if (n >= n_full) return y;
+    return (n > 0.0f && n >= min_valid * n_full) ? y * sqrtf(n_full / n) : 0.0f;
+}
+#else
+#define VALID_PARAMS
+#endif
 
 // Fused final step: maximum over the products of a group and over boxcar widths. The output
 // plane is never written, so the only memory traffic is the reads. With JOINT, the maxima at a
@@ -284,12 +303,21 @@ void esam_search(const in_t* __restrict__ src, float* __restrict__ out_max, int*
                  GROUP_PARAMS
                  const int n_prod, const int n_term, const int W,
                  const long long src_batch,
-                 const long long row_stride, const long long t0, const long long n_shift RANK_PARAMS)
+                 const long long row_stride, const long long t0, const long long n_shift RANK_PARAMS VALID_PARAMS)
 {
     const int i0 = blockIdx.x * BLOCK, g = blockIdx.y;
     src += blockIdx.z * src_batch;
     const Terms T = {id, off, kid, kptr, weights, n_term, row_stride, t0, n_shift};
     SMEM_DECL
+#ifdef VALID
+    src_valid += blockIdx.z * src_batch;
+    float n_valid[UNROLL];
+  #ifdef SHARED
+    float* smem_valid = smem + SMEM;
+  #else
+    float* smem_valid = 0;
+  #endif
+#endif
     float best[UNROLL], v[UNROLL];
     int arg[UNROLL], i[UNROLL];
     #pragma unroll
@@ -308,6 +336,9 @@ void esam_search(const in_t* __restrict__ src, float* __restrict__ out_max, int*
 #ifdef SHARED
     const int p0 = G.prod[g], p1 = G.prod[g + 1];
     stage(src, T, G, g, i0, smem);
+  #ifdef VALID
+    stage(src_valid, T, G, g, i0, smem_valid);
+  #endif
 #else
     const int p0 = g * P_TILE, p1 = min(p0 + P_TILE, n_prod);
 #endif
@@ -315,6 +346,9 @@ void esam_search(const in_t* __restrict__ src, float* __restrict__ out_max, int*
     // Running sums of width 1, 2, 4, ... by doubling: S_2w[i] = S_w[i] + S_w[i + w]
     __shared__ float s[2][BLOCK + (1 << (N_WIDTH - 1))];
     const int tail = (1 << (N_WIDTH - 1)) - 1;
+  #ifdef VALID
+    __shared__ float c[2][BLOCK + (1 << (N_WIDTH - 1))];       // the same sums over the counts
+  #endif
 #else
     const int tail = 0;
 #endif
@@ -329,6 +363,11 @@ void esam_search(const in_t* __restrict__ src, float* __restrict__ out_max, int*
             product(src, smem, T, p, i, i0, v);
             #pragma unroll
             FOR_U if (k + u * NTHREAD < n) s[0][k + u * NTHREAD] = v[u];
+  #ifdef VALID
+            product(src_valid, smem_valid, T, p, i, i0, n_valid);
+            #pragma unroll
+            FOR_U if (k + u * NTHREAD < n) c[0][k + u * NTHREAD] = n_valid[u];
+  #endif
         }
         __syncthreads();
         int cur = 0;
@@ -336,13 +375,21 @@ void esam_search(const in_t* __restrict__ src, float* __restrict__ out_max, int*
             const float f = scale[p * N_WIDTH + w];
             #pragma unroll
             FOR_U {
-                const float y = s[cur][threadIdx.x + u * NTHREAD] * f;
+                float y = s[cur][threadIdx.x + u * NTHREAD] * f;
+  #ifdef VALID
+                y = corrected(y, c[cur][threadIdx.x + u * NTHREAD], n_full[p] * (1 << w), min_valid);
+  #endif
                 UPDATE(y, w)
             }
             if (w + 1 < N_WIDTH) {
                 const int half = 1 << w;
                 n -= half;
-                for (int k = threadIdx.x; k < n; k += NTHREAD) s[1 - cur][k] = s[cur][k] + s[cur][k + half];
+                for (int k = threadIdx.x; k < n; k += NTHREAD) {
+                    s[1 - cur][k] = s[cur][k] + s[cur][k + half];
+  #ifdef VALID
+                    c[1 - cur][k] = c[cur][k] + c[cur][k + half];
+  #endif
+                }
                 cur = 1 - cur;
             }
             __syncthreads();
@@ -352,9 +399,15 @@ void esam_search(const in_t* __restrict__ src, float* __restrict__ out_max, int*
         FOR_U i[u] = min(i0 + (int)threadIdx.x + u * NTHREAD, last);
         product(src, smem, T, p, i, i0, v);
         const float f = scale[p];
+  #ifdef VALID
+        product(src_valid, smem_valid, T, p, i, i0, n_valid);
+  #endif
         #pragma unroll
         FOR_U {
-            const float y = v[u] * f;
+            float y = v[u] * f;
+  #ifdef VALID
+            y = corrected(y, n_valid[u], n_full[p], min_valid);
+  #endif
             UPDATE(y, 0)
         }
 #endif

@@ -139,6 +139,7 @@ class EsamPlan:
         self._row_starts = {}                                # first element of each mask's row in a plane
         self._sk_tables = None                               # lookup tables of the spectral kurtosis
         self._pools = None
+        self._valid = None                                   # workspace of searches with a validity mask
         self._destroyed = False
         self._groups = {}
         self.tunings: dict[tuple[int, int], Tuning] = {}     # kernel variant and geometry of each step
@@ -221,14 +222,21 @@ class EsamPlan:
         """The shared variant needs the source windows of every product to fit in shared memory."""
         return tuning.variant == 'direct' or self._grouping(src, dst, tuning) is not None
 
-    def _grouping(self, src: int, dst: int, tuning):
-        """Groups of the shared variant (see ``make_groups``), or None if they do not fit."""
+    def _grouping(self, src: int, dst: int, tuning, n_source: int = 1):
+        """Groups of the shared variant (see ``make_groups``), or None if they do not fit.
+
+        ``n_source`` is 2 if shared memory must hold the windows of a validity mask as well.
+        """
         from .kernels.gather import MAX_GRID_YZ, make_groups
         final_max = self.output != 'plane' and dst == self.tree.out_level
         tail = self._tail if final_max else 0
         budget = tuning.smem
         if final_max and tail:                      # the boxcar search needs two buffers of its own
-            budget = min(budget, 12000 - 2 * (tuning.block + tail + 1))
+            budget = min(budget, 12000 // n_source - 2 * (tuning.block + tail + 1))
+        elif n_source > 1:
+            budget = min(budget, 12000 // n_source)
+        if budget < 1:
+            return None
         key = src, dst, tuning.block, budget
         if key not in self._groups:
             ids, offs, kid = self._expand(src, dst)
@@ -344,7 +352,7 @@ class EsamPlan:
                                          np.where(present, level0.second[ids], EMPTY))
         return self._terms[src, dst]
 
-    def _prepare_step(self, src: int, dst: int, width: int, n_batch: int, tuning):
+    def _prepare_step(self, src: int, dst: int, width: int, n_batch: int, tuning, n_source: int = 1):
         """Build the GPU tables of one step for tiles of ``width`` samples."""
         from .kernels.gather import GroupTables, StepTables
         final = dst == self.tree.out_level
@@ -364,7 +372,7 @@ class EsamPlan:
             ids = pos
         groups = None
         if tuning.variant == 'shared':
-            made, ids, prefix = self._grouping(src, dst, tuning)
+            made, ids, prefix = self._grouping(src, dst, tuning, n_source)
             w_id, avail = made['w_id'], np.zeros(1, np.int32)
             if src != RAW:
                 w_id = source.ptr[made['w_id']] + made['w_off']
@@ -458,7 +466,7 @@ class EsamPlan:
 
     def _build(self, width: int, n_batch: int) -> None:
         """Allocate the workspace and lookup tables for one tile shape."""
-        self._pools = self._part = self._prepared = None                  # free the old ones first
+        self._pools = self._part = self._prepared = self._valid = None    # free the old ones first
         self.tile, self.batch_chunk = width, n_batch
         self._prepared = [self._prepare_step(a, b, width, n_batch, self.tunings[a, b]) for a, b in self._pairs()]
         sizes = [0 if lv in (RAW, self.tree.out_level) else self._layout(lv, width).size for lv in self.steps]
@@ -474,12 +482,40 @@ class EsamPlan:
     def workspace_bytes(self) -> int:
         """GPU memory held by the plan: pools, partial maxima and lookup tables."""
         self._check_alive()
-        arrays = [*self._pools, *(self._part or ())]
-        return sum(a.nbytes for a in arrays) + sum(t.nbytes for _, _, t, _ in self._prepared)
+        arrays, steps = [*self._pools, *(self._part or ())], list(self._prepared)
+        if self._valid:
+            pools, step, part, n_full = self._valid
+            arrays += [*pools, *part, n_full]
+            steps.append(step)
+        return sum(a.nbytes for a in arrays) + sum(t.nbytes for _, _, t, _ in steps)
+
+    def _valid_workspace(self) -> tuple:
+        """Pools, final step, partial maxima and mask sizes for a validity mask, made on first use."""
+        if self._valid is None:
+            from .kernels.gather import DEFAULT_TUNINGS
+            src, dst = self._pairs()[-1]
+            tuning = self.tunings[src, dst]
+            if tuning.variant == 'shared' and self._grouping(src, dst, tuning, 2) is None:
+                tuning = DEFAULT_TUNINGS[0]                # shared memory cannot hold both sources
+            step = self._prepare_step(src, dst, self.tile, self.batch_chunk, tuning, 2)
+            self._valid = ([cp.empty_like(p) for p in self._pools], step,
+                           self._partial_buffers(*step[2:], self.tile, self.batch_chunk),
+                           cp.asarray(self.bank.n_cells, cp.float32))
+        return self._valid
+
+    def _incomplete_tiles(self, valid: cp.ndarray, starts: list[int]) -> np.ndarray:
+        """Whether the masks of each tile reach a sample that is not valid, or outside the data."""
+        lo, hi = self.bank.extent
+        first = np.array(starts) + self.out_start + lo
+        stop = np.array(starts) + self.out_start + self.tile + hi + self._tail - 1
+        bad = cp.zeros(self.n_shift + 1, cp.int32)
+        cp.cumsum(~valid.all(axis=tuple(range(valid.ndim - 1))), out=bad[1:])
+        inside = [cp.asarray(np.clip(a, 0, self.n_shift)) for a in (first, stop)]
+        return (first < 0) | (stop > self.n_shift) | (bad[inside[1]] > bad[inside[0]]).get()
 
     def destroy(self) -> None:
         """Release the GPU memory of the plan. The plan cannot be executed afterwards."""
-        self._pools = self._part = self._prepared = self._sk_tables = self.rank = None
+        self._pools = self._part = self._prepared = self._sk_tables = self.rank = self._valid = None
         self._row_starts = {}
         self._destroyed = True
 
@@ -516,7 +552,8 @@ class EsamPlan:
             return cp.empty(shape, cp.float32)
         return tuple(cp.empty(shape, t) for t in (cp.float32, cp.int32) * self._n_best)
 
-    def execute(self, x: cp.ndarray, out: cp.ndarray | None = None) -> cp.ndarray | SearchResult | JointResult:
+    def execute(self, x: cp.ndarray, out: cp.ndarray | None = None, valid: cp.ndarray | None = None,
+                min_valid: float = 0.5) -> cp.ndarray | SearchResult | JointResult:
         """Evaluate the bank on one block of data.
 
         The data may be a strided view (for example ``x.transpose(1, 0, 2)`` to put a leading
@@ -526,6 +563,15 @@ class EsamPlan:
             x (cp.ndarray): Data of shape ``input_shape`` and the dtype of the plan.
             out (cp.ndarray): Optional C-contiguous float32 array of shape ``output_shape`` to
                 write to. Used only with ``output='plane'``.
+            valid (cp.ndarray): Optional boolean array of shape ``input_shape``, for searches
+                with binary masks: False marks samples to leave out, which must be zero in ``x``.
+                Each S/N is then divided by the noise of the valid samples alone before the best
+                mask is chosen, also where masks reach outside the data. The search takes about
+                twice as long on tiles where samples are missing, and the plan about twice the
+                memory. For widths above 1 the noise is estimated from the fraction of the
+                filter's total weight on valid samples, which is exact where the same fraction
+                is missing at every position across the filter.
+            min_valid (float): Smallest fraction of valid samples. Masks with fewer give 0.
 
         Returns:
             cp.ndarray, SearchResult or JointResult: The output plane, or for ``output='max'`` the
@@ -542,17 +588,27 @@ class EsamPlan:
                              f"got {x.dtype} {x.shape}")
         if x.strides[-1] != x.itemsize and self.n_shift > 1:
             raise ValueError("the shift axis (last axis) must be contiguous: use cupy.ascontiguousarray")
+        if valid is not None:
+            if self.output == 'plane' or not self.bank.is_binary or not self.normalize:
+                raise ValueError("valid needs a normalized search (output='max' or 'both') with binary masks")
+            if not isinstance(valid, cp.ndarray) or valid.shape != self.input_shape or valid.dtype != bool:
+                raise ValueError(f"valid must be a boolean CuPy array of shape {self.input_shape}")
+            if not 0 < min_valid <= 1:
+                raise ValueError("min_valid must be in (0, 1]")
         if out is None:
             out = self._empty_output()
         elif self.output != 'plane' or out.shape != self.output_shape or out.dtype != np.float32 \
                 or not out.flags.c_contiguous:
             raise ValueError(f"out must be a C-contiguous float32 plane of shape {self.output_shape}")
 
+        # The last tile overlaps the one before it, so that all tiles are equally wide
+        starts = [min(i, self.n_out - self.tile) for i in range(0, self.n_out, self.tile)]
+        missing = np.zeros(len(starts), bool) if valid is None else self._incomplete_tiles(valid, starts)
+        counts = valid.astype(self.dtype, order='C') if missing.any() else None
         for b0 in range(0, self.n_batch, self.batch_chunk):
             nb = min(self.batch_chunk, self.n_batch - b0)
-            for i in range(0, self.n_out, self.tile):
-                # The last tile overlaps the one before it, so that all tiles are equally wide
-                self._run_pass(x, out, min(i, self.n_out - self.tile), b0, nb, self.out_start)
+            for o0, incomplete in zip(starts, missing):
+                self._run_pass(x, out, o0, b0, nb, self.out_start, (counts, min_valid) if incomplete else None)
         if self.output == 'plane':
             return out
         n = len(self.widths)
@@ -645,16 +701,27 @@ class EsamPlan:
                          np.int64(self.n_out), np.int64(self.n_batch * self.n_out),
                          np.int64(self.out_start + o0), np.int64(self.n_shift), np.float32(n_acc)))
 
-    def _run_pass(self, x, out, o0: int, b0: int, nb: int, start: int) -> None:
-        """Run every step for one tile. The two pools take turns as source and destination."""
+    def _run_pass(self, x, out, o0: int, b0: int, nb: int, start: int, valid: tuple | None = None) -> None:
+        """Run every step for one tile. The two pools take turns as source and destination.
+
+        ``valid`` holds the validity mask in the dtype of the data, and ``min_valid``. It goes
+        through the same steps as the data, in pools of its own, and joins them in the last.
+        """
         for k, step in enumerate(self._prepared):
             cp.cuda.nvtx.RangePush(f'esam {_name(step[0], self.tree)} -> {_name(step[1], self.tree)}')
-            self._run_step(step, x, self._pools[k % 2], self._pools[1 - k % 2], out, o0, b0, self.tile, nb, start,
-                           self._part)
+            where = out, o0, b0, self.tile, nb, start
+            source, target, part, extra = self._pools[k % 2], self._pools[1 - k % 2], self._part, None
+            if valid is not None:
+                pools, last, valid_part, n_full = self._valid_workspace()
+                if step[1] == self.tree.out_level:
+                    step, part, extra = last, valid_part, (valid[0], pools[k % 2], n_full, valid[1])
+                else:
+                    self._run_step(step, valid[0], pools[k % 2], pools[1 - k % 2], *where)
+            self._run_step(step, x, source, target, *where, part, extra)
             cp.cuda.nvtx.RangePop()
 
     def _run_step(self, step, x, pool_src, pool_dst, out, o0: int, b0: int, width: int, nb: int,
-                  start: int, part=None) -> None:
+                  start: int, part=None, valid=None) -> None:
         """Launch one step for the tile of outputs [o0, o0 + width) and batch elements [b0, b0 + nb)."""
         from .kernels import gather as kg
         src, dst, tables, tuning = step
@@ -682,8 +749,15 @@ class EsamPlan:
             n_out = out[0].shape[-1]
             offset = b0 * n_out + o0
             best = [a.ravel()[offset:] for a in out]
+            counts = None
+            if valid is not None:
+                mask, pool, n_full, min_valid = valid
+                if raw and (mask.strides[0] != x.strides[0] or (x.ndim == 3 and mask.strides[1] != x.strides[1])):
+                    raise ValueError("a plan of a single step needs C-contiguous data when valid is given")
+                source = (mask[:, b0:] if x.ndim == 3 else mask) if raw else pool
+                counts = source, n_full, min_valid
             kg.search(data, *part, *best[:2], tables, width=width, n_width=len(self.widths), out_batch=n_out,
-                      out_narrow=tuple(best[2:]) or None,
+                      out_narrow=tuple(best[2:]) or None, valid=counts,
                       rank=self.rank, threshold=self.rank_threshold, **common)
 
     def _layout_size(self, level: int, width: int) -> int:
