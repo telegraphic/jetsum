@@ -1,0 +1,113 @@
+:root {
+/* CSS HEX */
+--seal-brown: #491f0cff;
+--hunyadi-yellow: #eeb95aff;
+--licorice: #1f1516ff;
+--russet: #834b26ff;
+--jet: #332e31ff;
+--brown: #a55a27ff;
+--seal-brown-2: #5f3017ff;
+--bistre: #381f18ff;
+--wenge: #675753ff;
+--wengelite: #70605C;
+--taupe: #4F4440;
+--cinereous: #87736E;
+--cinereouslite: #A3948F;
+--sienna: #DE7342;
+}
+
+h1, h2, h3, h4, h5, h6 {
+    color: var(--jet);
+}
+
+.pre {
+    color: var(--sienna);
+}
+
+.wy-side-nav-search, .wy-nav-top {
+     background: var(--licorice);
+}
+
+.wy-nav-side {
+    background: var(--jet);
+}
+
+.wy-menu-vertical p.caption {
+    color: var(--hunyadi-yellow);
+}
+
+.wy-breadcrumbs a {
+    color: var(--wengelite);
+}
+
+.wy-breadcrumbs a:visited {
+    color: var(--taupe);
+}
+
+.wy-breadcrumbs a:hover {
+    color: var(--cinereous);
+}
+
+.document a {
+    color: var(--cinereous);
+}
+
+.document a:visited {
+    color: var(--wengelite);
+}
+
+.document a:hover {
+    color: var(--cinereouslite);
+}
+
+footer a { color: var(--cinereous);}
+
+footer a:visited {color: var(--wengelite);}
+
+footer a:hover { color: var(--cinereouslite);}
+
+footer p { color: var(--jet);}
+
+.cell_output {
+    overflow-x: auto;
+}
+
+/* The same font that mermaid_init.js uses to measure the labels, or they are cut off */
+pre.mermaid, pre.mermaid svg * {
+    font-family: Lato, Helvetica, Arial, sans-serif !important;
+    line-height: 1.5;
+}
+
+pre.mermaid {
+    background: #fffdfb;
+    border: 1px solid #e6dcd5;
+    border-radius: 6px;
+    padding: 1em 0.75em;
+    text-align: center;
+    margin: 1.4em 0;
+    overflow-x: auto;
+}
+
+pre.mermaid svg {
+    max-width: 100%;
+    height: auto;
+}
+
+.rst-content .admonition.release-announcement {
+    background: #fdf6ec;
+    border-left: 4px solid var(--brown);
+}
+
+.rst-content .admonition.release-announcement .admonition-title {
+    background: var(--seal-brown-2);
+    color: #fffaf5;
+}
+
+.rst-content .admonition.release-announcement a {
+    color: var(--russet);
+    font-weight: 600;
+}
+
+.rst-content .admonition.release-announcement a:hover {
+    color: var(--sienna);
+}

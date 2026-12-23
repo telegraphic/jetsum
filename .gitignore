@@ -5,3 +5,14 @@
 */__pycache__/
 */*.pyc
 */*/*.pyc
+.pixi/
+.venv/
+docs/_build/
+docs/jupyter_execute/
+.ipynb_checkpoints/
+.pytest_cache/
+.coverage
+benchmarks/results/*.nsys-rep
+benchmarks/results/*.sqlite
+testvectors/
+benchmarks/results/*.ncu.*

@@ -1,0 +1,75 @@
+{
+ "environment": {
+  "gpu": "NVIDIA RTX A4500",
+  "driver": 13050,
+  "cuda": 12090,
+  "cupy": "14.3.0",
+  "python": "3.13.18"
+ },
+ "results": [
+  {
+   "case": "drift_linear",
+   "title": "Drift, 16 int., unsmeared",
+   "n_mask": 783,
+   "n_slice": 16,
+   "n_shift": 1048576,
+   "output": "max",
+   "n_width": 1,
+   "dtype": "float32",
+   "methods": {
+    "planned": {
+     "time_s": 0.014136751007754356,
+     "steps": [
+      -1,
+      1,
+      5
+     ],
+     "workspace_mib": 155.08971405029297,
+     "tile": 65536,
+     "gsamp_per_s": 58.078055385543834,
+     "variants": [
+      "direct",
+      "direct"
+     ]
+    },
+    "textbook": {
+     "time_s": 0.05631767096929252,
+     "steps": [
+      -1,
+      0,
+      1,
+      2,
+      3,
+      5
+     ],
+     "workspace_mib": 700.6740531921387,
+     "tile": 65536,
+     "gsamp_per_s": 14.578639241805174,
+     "variants": [
+      "direct",
+      "shared",
+      "shared",
+      "shared",
+      "direct"
+     ]
+    },
+    "brute": {
+     "time_s": 0.03359844797523692,
+     "steps": [
+      -1,
+      5
+     ],
+     "workspace_mib": 49.14934539794922,
+     "tile": 65536,
+     "gsamp_per_s": 24.436694474849784,
+     "variants": [
+      "direct"
+     ]
+    }
+   },
+   "plan_s": 0.8523360809776932,
+   "ops": 3813,
+   "brute_ops": 11745
+  }
+ ]
+}

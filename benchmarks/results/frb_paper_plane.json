@@ -1,0 +1,85 @@
+{
+ "environment": {
+  "gpu": "NVIDIA RTX A4500",
+  "driver": 13050,
+  "cuda": 12090,
+  "cupy": "14.3.0",
+  "python": "3.13.18"
+ },
+ "results": [
+  {
+   "case": "frb_paper_plane",
+   "title": "FRB, as above, full DM-time plane",
+   "n_mask": 1000,
+   "n_slice": 256,
+   "n_shift": 65536,
+   "output": "plane",
+   "n_width": 1,
+   "dtype": "float32",
+   "methods": {
+    "planned": {
+     "time_s": 0.015058000979479402,
+     "steps": [
+      -1,
+      2,
+      5,
+      9
+     ],
+     "workspace_mib": 345.39099502563477,
+     "tile": 8192,
+     "gsamp_per_s": 4.352237729915845,
+     "variants": [
+      "shared",
+      "direct",
+      "direct"
+     ]
+    },
+    "textbook": {
+     "time_s": 0.046369554998818785,
+     "steps": [
+      -1,
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      9
+     ],
+     "workspace_mib": 1241.950813293457,
+     "tile": 16384,
+     "gsamp_per_s": 1.4133411459667764,
+     "variants": [
+      "shared",
+      "direct",
+      "shared",
+      "shared",
+      "shared",
+      "direct",
+      "direct",
+      "direct",
+      "direct"
+     ]
+    },
+    "brute": {
+     "time_s": 0.14644318300997838,
+     "steps": [
+      -1,
+      9
+     ],
+     "workspace_mib": 2.941131591796875,
+     "tile": 4096,
+     "gsamp_per_s": 0.44751827058781213,
+     "variants": [
+      "direct"
+     ]
+    }
+   },
+   "plan_s": 5.667232816980686,
+   "ops": 42620,
+   "brute_ops": 754499
+  }
+ ]
+}

@@ -1,0 +1,34 @@
+"""cuesam: Efficient Summation of Arbitrary Masks (ESAM) on the GPU, for CuPy.
+
+Plan once, execute many times, as with FFTW::
+
+    import cupy as cp, cuesam
+
+    bank = cuesam.MaskBank.from_tracks(starts, widths)     # what to sum
+    plan = cuesam.plan_masks(bank, n_shift=65536)          # how to sum it
+    y = plan(x)                                            # sum it, for each block of data
+
+``cuesam.FRBConfig`` and ``cuesam.NarrowbandConfig`` build the banks for dispersed pulses and
+for drifting tones.
+"""
+from importlib.metadata import PackageNotFoundError, version
+
+from .bank import MaskBank
+from .frb import DMPlan, FRBConfig, FRBSearch, dispersion_delay, frb_preset, normalize_channels
+from .gpu import HAS_CUPY
+from .narrowband import NarrowbandConfig, NarrowbandSearch, narrowband_preset
+from .peaks import find_hits
+from .plan import EsamPlan, SearchResult, plan_masks
+from .signals import Sweeps, greedy_prune, greedy_prune_ordered, snr_recovery
+from .tree import EsamTree
+from .wisdom import export_wisdom, forget_wisdom, import_wisdom
+
+try:
+    __version__ = version('cuesam')
+except PackageNotFoundError:       # source tree without an installation
+    __version__ = 'unknown'
+
+__all__ = ['HAS_CUPY', 'DMPlan', 'EsamPlan', 'EsamTree', 'FRBConfig', 'FRBSearch', 'MaskBank', 'NarrowbandConfig',
+           'NarrowbandSearch', 'SearchResult', 'Sweeps', 'dispersion_delay', 'export_wisdom', 'find_hits',
+           'forget_wisdom', 'frb_preset', 'greedy_prune', 'greedy_prune_ordered', 'import_wisdom', 'narrowband_preset',
+           'normalize_channels', 'plan_masks', 'snr_recovery']

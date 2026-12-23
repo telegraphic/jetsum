@@ -1,0 +1,91 @@
+{
+ "environment": {
+  "gpu": "NVIDIA RTX A4500",
+  "driver": 13050,
+  "cuda": 12090,
+  "cupy": "14.3.0",
+  "python": "3.13.18"
+ },
+ "results": [
+  {
+   "case": "frb_chime",
+   "title": "FRB, 400-800 MHz, 1024 chan",
+   "n_mask": 2222,
+   "n_slice": 1024,
+   "n_shift": 65536,
+   "output": "max",
+   "n_width": 1,
+   "dtype": "float32",
+   "methods": {
+    "planned": {
+     "time_s": 0.11391641199588776,
+     "steps": [
+      -1,
+      0,
+      2,
+      5,
+      11
+     ],
+     "workspace_mib": 600.1681518554688,
+     "tile": 2048,
+     "gsamp_per_s": 1.278314418867553,
+     "variants": [
+      "direct",
+      "direct",
+      "direct",
+      "direct"
+     ]
+    },
+    "textbook": {
+     "time_s": 0.3131058489670977,
+     "steps": [
+      -1,
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      11
+     ],
+     "workspace_mib": 2097.6596717834473,
+     "tile": 4096,
+     "gsamp_per_s": 0.4650855053662775,
+     "variants": [
+      "direct",
+      "direct",
+      "shared",
+      "shared",
+      "direct",
+      "shared",
+      "direct",
+      "direct",
+      "direct",
+      "direct",
+      "direct"
+     ]
+    },
+    "brute": {
+     "time_s": 1.2649787809932604,
+     "steps": [
+      -1,
+      11
+     ],
+     "workspace_mib": 30.399765014648438,
+     "tile": 2048,
+     "gsamp_per_s": 0.11511733966451082,
+     "variants": [
+      "direct"
+     ]
+    }
+   },
+   "plan_s": 36.38905535201775,
+   "ops": 266788,
+   "brute_ops": 2922151
+  }
+ ]
+}

@@ -1,0 +1,59 @@
+[
+ {
+  "n_time": 16,
+  "n_trial": 783,
+  "n_chan": 524288,
+  "hyperseti_plane_s": 0.018469919043127447,
+  "esam_plane_s": 0.008047147013712674,
+  "esam_plane_steps": [
+   -1,
+   1,
+   5
+  ],
+  "esam_max_s": 0.006877337000332773,
+  "esam_max_steps": [
+   -1,
+   1,
+   5
+  ]
+ },
+ {
+  "n_time": 64,
+  "n_trial": 721,
+  "n_chan": 524288,
+  "hyperseti_plane_s": 0.06091165594989434,
+  "esam_plane_s": 0.034673143993131816,
+  "esam_plane_steps": [
+   -1,
+   1,
+   7
+  ],
+  "esam_max_s": 0.03237290302058682,
+  "esam_max_steps": [
+   -1,
+   1,
+   4,
+   7
+  ]
+ },
+ {
+  "n_time": 128,
+  "n_trial": 727,
+  "n_chan": 524288,
+  "hyperseti_plane_s": 0.11994133703410625,
+  "esam_plane_s": 0.046686779998708516,
+  "esam_plane_steps": [
+   -1,
+   2,
+   5,
+   8
+  ],
+  "esam_max_s": 0.04693447099998593,
+  "esam_max_steps": [
+   -1,
+   2,
+   5,
+   8
+  ]
+ }
+]

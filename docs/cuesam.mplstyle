@@ -1,0 +1,28 @@
+# Figures of the documentation notebooks
+figure.figsize: 8, 3.6
+figure.dpi: 110
+figure.constrained_layout.use: True
+font.size: 9.5
+text.color: 191919
+axes.edgecolor: c2c2c2
+axes.labelcolor: 666666
+axes.titlecolor: 191919
+axes.titlesize: 10.5
+axes.titlelocation: left
+axes.spines.top: False
+axes.spines.right: False
+axes.grid: False
+axes.axisbelow: True
+axes.prop_cycle: cycler('color', ['257de0', 'f47230', '00b894', 'f2a600', 'ee7fac', '008a17', '6a4ce2', 'ec4647'])
+grid.color: e7e7e7
+grid.linewidth: 0.8
+xtick.color: 666666
+ytick.color: 666666
+lines.linewidth: 2
+legend.frameon: False
+legend.labelcolor: 666666
+image.cmap: Blues
+image.aspect: auto
+image.origin: lower
+image.interpolation: nearest
+axes.formatter.useoffset: False
