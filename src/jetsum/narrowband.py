@@ -31,9 +31,10 @@ class NarrowbandConfig(ConfigMixin):
             straight tracks only.
         smearing (bool or str): Widen the mask in each integration to the channels that the tone
             crosses during it. True or 'exact' finds them from the position of the tone at the
-            start and end of each integration. 'boxcar' is hyperseti's correction: a track of one
-            channel per integration, widened to the whole number of channels that the tone drifts
-            in one integration. False sums one channel per integration.
+            start and end of each integration, for the best S/N averaged over the position within
+            a channel at which the tone starts (see ``exact_masks``). 'boxcar' is hyperseti's
+            correction: a track of one channel per integration, widened to the whole number of
+            channels that the tone drifts in one integration. False sums one channel per integration.
         plan (str): Drift trials: 'optimal' (every whole-channel shift, times ``step``) or
             'stepped' (hyperseti's plan, in which the step doubles every ``n_time`` trials).
         step (float): Spacing of candidate trials, in channels.
@@ -198,6 +199,21 @@ def tone_sweeps(cfg: NarrowbandConfig, shift: np.ndarray, sag: np.ndarray | floa
     return Sweeps(lo, hi, active)
 
 
+def exact_masks(sweeps: Sweeps) -> MaskBank:
+    """Masks of the 'exact' smearing correction, for tones that may start anywhere in a channel.
+
+    A tone that crosses at least one channel per integration gets the mask with the highest S/N
+    averaged over starting positions. Slower tones get the best mask for a start at the centre of
+    a channel. It covers fewer channels, and the trials at neighbouring drift rates, whose tracks
+    step at other times, already make up for the starting position.
+    """
+    n_on = np.maximum(sweeps.active.sum(axis=1), 1)
+    crossed = ((sweeps.hi - sweeps.lo) * sweeps.active).sum(axis=1) / n_on
+    fast = crossed[:, None] >= 1 - 1e-9
+    first, last = (np.where(fast, mean, centred) for mean, centred in zip(sweeps.edges('mean'), sweeps.edges('snr')))
+    return MaskBank.from_tracks(first, np.where(sweeps.active, last - first + 1, 0))
+
+
 class NarrowbandSearch:
     """Trials and mask bank of a narrowband search.
 
@@ -231,7 +247,7 @@ class NarrowbandSearch:
 
         if cfg.smearing is True:
             sweeps = tone_sweeps(cfg, shift, sag, active)
-            bank = sweeps.masks('snr')
+            bank = exact_masks(sweeps)
             if cfg.threshold is not None:
                 # Phases differ by large shifts in S/N: keep them apart in the neighbour search
                 keep = greedy_prune(sweeps, bank, np.stack([shift, sag, phase * 1e6], axis=1), cfg.threshold)

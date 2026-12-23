@@ -59,15 +59,24 @@ class Sweeps:
             quantise (str): 'all' selects every sample that the signal touches, as in the
                 paper. 'snr' leaves out edge samples that hold too little power to be worth
                 their noise, which maximizes the matched-filter S/N of the binary mask.
+                'mean' does the same for the S/N averaged over signals that start up to half
+                a sample earlier or later, when the output is read at the best shift for each.
             **kwargs: ``rows`` and ``n_row``, passed to ``MaskBank``.
         """
+        first, last = self.edges(quantise)
+        return MaskBank.from_tracks(first, np.where(self.active, last - first + 1, 0), **kwargs)
+
+    def edges(self, quantise: str = 'all') -> tuple[np.ndarray, np.ndarray]:
+        """First and last sample of the binary mask in every slice (see ``masks``)."""
+        if quantise == 'mean':
+            return self._mean_edges()
         first = np.floor(self.lo).astype(np.int64)
         last = np.maximum(np.ceil(self.hi).astype(np.int64) - 1, first)      # last sample touched
         if quantise == 'snr':
             first, last = self._trim_edges(first, last)
         elif quantise != 'all':
-            raise ValueError("quantise must be 'all' or 'snr'")
-        return MaskBank.from_tracks(first, np.where(self.active, last - first + 1, 0), **kwargs)
+            raise ValueError("quantise must be 'all', 'snr' or 'mean'")
+        return first, last
 
     def _trim_edges(self, first: np.ndarray, last: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Drop edge samples while that raises sum(x) / sqrt(n) of the whole mask."""
@@ -82,18 +91,54 @@ class Sweeps:
         may = np.concatenate([may_first, may_last], axis=1)
         base_sum = self.active.sum(axis=1) - value.sum(axis=1)
         base_n = np.where(self.active, n, 0).sum(axis=1) - may.sum(axis=1)
-        order = np.argsort(np.where(may, -value, 1.0), axis=1, kind='stable')
-        ranked = np.take_along_axis(np.where(may, value, 0), order, axis=1)
-        zero = np.zeros((len(self), 1))
-        total = base_sum[:, None] + np.concatenate([zero, np.cumsum(ranked, axis=1)], axis=1)
-        count = base_n[:, None] + np.arange(value.shape[1] + 1)
-        count = np.where(np.arange(value.shape[1] + 1) > may.sum(axis=1)[:, None], np.inf, count)
-        n_keep = np.argmax(total / np.sqrt(count), axis=1)
-        rank = np.empty_like(order)
-        np.put_along_axis(rank, order, np.broadcast_to(np.arange(order.shape[1]), order.shape), axis=1)
-        drop = may & (rank >= n_keep[:, None])
+        drop, _ = _drop_weak(value, may, base_sum, base_n)
         s = first.shape[1]
         return first + drop[:, :s], last - drop[:, s:]
+
+    def _mean_edges(self, n_origin: int = 8) -> tuple[np.ndarray, np.ndarray]:
+        """Edges that maximize the S/N averaged over starting positions within a sample.
+
+        The mean S/N of a mask over a range of starting positions is its S/N for the mean signal,
+        so the best binary mask holds the samples in which that signal is strongest. The range is
+        one sample wide, because a signal that starts a whole sample later is found one shift
+        later. Any such range will do, so ``n_origin`` of them are tried. For example, a sweep of
+        exactly two samples is best matched by two samples, centred on a start at a sample edge.
+        """
+        n_signal, n_slice = self.lo.shape
+        width = self.hi - self.lo
+        full = 1 / np.maximum(width, 1)              # most power that a sample can hold for all starts
+        # Move the range along the drift first, so that opposite drifts get mirrored masks
+        sign = np.where((self.lo + self.hi)[:, -1] < (self.lo + self.hi)[:, 0], -1, 1)[:, None]
+        best = np.full(n_signal, -np.inf)
+        first, last = np.zeros((2, n_signal, n_slice), np.int64)
+        for origin in sorted(np.arange(n_origin) / n_origin - 0.5, key=abs):
+            lo, hi = self.lo + sign * origin, self.hi + sign * origin
+            start = np.floor(lo - 0.5).astype(np.int64)
+            stop = np.maximum(np.ceil(hi + 0.5).astype(np.int64), start + 1)
+            # Only the two samples at each end are partly filled. Take three at each end, and count
+            # the ones between them, which are full, without listing them.
+            left, right = start[..., None] + np.arange(3), stop[..., None] - np.arange(3, 0, -1)
+            pos = np.concatenate([left, right], axis=2)
+            there = np.concatenate([left < stop[..., None], right > left[..., -1:]], axis=2) & self.active[..., None]
+            value = np.where(there, _mean_power(pos + 1, lo, width) - _mean_power(pos, lo, width), 0)
+            value = np.round(value, 10)              # so that rounding error does not break ties
+            inner = np.where(self.active, np.maximum(stop - start - 6, 0), 0)
+            # Every slice keeps its full samples, or its strongest one
+            keep = value >= full[..., None] * (1 - 1e-6)
+            keep |= np.arange(6) == value.argmax(axis=2)[..., None]
+            may = there & ~keep
+            keep &= there
+            drop, score = _drop_weak(np.where(may, value, 0).reshape(n_signal, -1), may.reshape(n_signal, -1),
+                                     (np.where(keep, value, 0).sum(axis=2) + inner * full).sum(axis=1),
+                                     (keep.sum(axis=2) + inner).sum(axis=1))
+            keep |= may & ~drop.reshape(may.shape)
+            better = score > best + 1e-6
+            low = np.where(keep, pos, np.iinfo(np.int64).max).min(axis=2)
+            high = np.where(keep, pos, np.iinfo(np.int64).min).max(axis=2)
+            update = better[:, None] & self.active
+            first, last = np.where(update, low, first), np.where(update, high, last)
+            best = np.where(better, score, best)
+        return first, last
 
     def snr(self, i: int, bank: MaskBank, masks: np.ndarray, shifts: np.ndarray = np.zeros(1, int)) -> np.ndarray:
         """S/N of signal ``i`` in unit white noise, for binary masks at several relative shifts.
@@ -116,6 +161,43 @@ class Sweeps:
         ends = ((first + 1 - self.lo) / w)**2 + ((self.hi - last) / w)**2
         square = np.where(n == 1, 1.0, ends + np.maximum(n - 2, 0) / w**2)
         return np.sqrt((square * self.active).sum(axis=1))
+
+
+def _drop_weak(value: np.ndarray, may: np.ndarray, base_sum: np.ndarray, base_n: np.ndarray
+               ) -> tuple[np.ndarray, np.ndarray]:
+    """Choose which optional samples to leave out, to maximize sum(x) / sqrt(n) of each mask.
+
+    Args:
+        value (array): Power in each optional sample, shape (n_mask, n_sample); 0 elsewhere.
+        may (array): Whether each sample is optional.
+        base_sum (array): Power in the samples that every mask keeps.
+        base_n (array): Number of those samples.
+
+    Returns:
+        (array, array): whether to drop each sample, and sum(x) / sqrt(n) of each mask.
+    """
+    # The best set of a given size holds the strongest samples, so only the size is free
+    order = np.argsort(np.where(may, -value, 1.0), axis=1, kind='stable')
+    ranked = np.take_along_axis(np.where(may, value, 0), order, axis=1)
+    zero = np.zeros((len(value), 1))
+    total = base_sum[:, None] + np.concatenate([zero, np.cumsum(ranked, axis=1)], axis=1)
+    size = np.arange(value.shape[1] + 1)
+    count = np.where(size > may.sum(axis=1)[:, None], np.inf, base_n[:, None] + size)
+    ratio = total / np.sqrt(count)
+    n_keep = np.argmax(ratio, axis=1)
+    rank = np.empty_like(order)
+    np.put_along_axis(rank, order, np.broadcast_to(np.arange(order.shape[1]), order.shape), axis=1)
+    return may & (rank >= n_keep[:, None]), ratio[np.arange(len(value)), n_keep]
+
+
+def _mean_power(pos: np.ndarray, lo: np.ndarray, width: np.ndarray) -> np.ndarray:
+    """Power below ``pos`` (last axis) of sweeps from ``lo``, averaged over starts up to 1/2 before or after."""
+    y, w = pos - lo[..., None], width[..., None]
+    # Integral of the power swept below y, which rises linearly from 0 to w
+    area = lambda y: np.where(y <= 0, 0, np.where(y < w, y * y / 2, w * (y - w / 2)))   # noqa: E731
+    with np.errstate(invalid='ignore', divide='ignore'):
+        # A sweep of zero width puts all its power into one sample
+        return np.where(w > 1e-9, (area(y + 0.5) - area(y - 0.5)) / w, np.clip(y + 0.5, 0, 1))
 
 
 def greedy_prune(signals: Sweeps, bank: MaskBank, params: np.ndarray, threshold: float,
