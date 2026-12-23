@@ -32,7 +32,7 @@ extensions = [
 nb_execution_mode = 'off'
 nb_merge_streams = True
 
-autodoc_mock_imports = ['cupy', 'hyperseti']
+autodoc_mock_imports = ['cupy']
 autodoc_member_order = 'bysource'
 autodoc_typehints = 'description'
 napoleon_google_docstring = True

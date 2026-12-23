@@ -43,7 +43,7 @@ Narrowband searches
 .. autoclass:: jetsum.NarrowbandConfig
    :members:
    :inherited-members:
-   :exclude-members: n_time, tsamp, foff, max_drift, min_drift, max_accel, smearing, plan, step, threshold, n_boxcar, rank, kurtosis, pulse_period, pulse_duty, pulse_phases, lines
+   :exclude-members: n_time, tsamp, foff, max_drift, min_drift, max_accel, smearing, plan, step, threshold, n_boxcar, rank, kurtosis, pulse_period, pulse_duty, pulse_phases, lines, shifts
 
 .. autofunction:: jetsum.narrowband_preset
 
@@ -51,12 +51,6 @@ Narrowband searches
    :members:
 
 .. autofunction:: jetsum.find_hits
-
-hyperseti
----------
-
-.. automodule:: jetsum.hyperseti
-   :members:
 
 Dispersed pulse searches
 ------------------------

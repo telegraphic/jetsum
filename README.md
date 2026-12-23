@@ -18,8 +18,8 @@ y = plan(x)                                            # sum it, for each block 
 - **A planner.** It picks the levels of the ESAM tree to write to memory, the kernel variant of each step and the tile size. Flags
   (`estimate`, `measure`, `patient`) and saved wisdom work as in FFTW.
 - **Narrowband technosignature searches.** Straight and accelerating drift, boxcars for signal width combined with correction of drift
-  smearing, pulsed beacons and signals with several lines. An adapter takes and returns hyperseti's data and configuration.
-- **Spectral kurtosis along tracks** (hyperseti's `ddsk`), which tells steady signals from impulsive ones, for every mask or for the hits.
+  smearing, pulsed beacons and signals with several lines. Drift trials come from a range of drift rates or from an array.
+- **Spectral kurtosis along tracks**, which tells steady signals from impulsive ones, for every mask or for the hits.
 - **Fast radio burst and single-pulse searches.** Give the observing band and a DM or delay limit, and the DM planner chooses the trials,
   the time resolution of each DM range and the overlap between blocks.
 - **Test vectors and benchmarks**, with scripts for Nsight Systems and Nsight Compute.
@@ -62,14 +62,11 @@ with the planned steps, with every level of the tree as published, and with brut
 | FRB, 256 chan, 6 boxcar widths | 1000 | 65536 | 15.0 ms | 47.1 ms | 213 ms |
 | FRB, 400-800 MHz, 1024 chan | 2222 | 65536 | 113.9 ms | 313.1 ms | 1265 ms |
 | Drift, 16 int., unsmeared | 783 | 1048576 | 14.1 ms | 56.3 ms | 34 ms |
-| Drift, 16 int., smeared, thinned | 388 | 1048576 | 24.7 ms | 64.5 ms | 68 ms |
+| Drift, 16 int., smeared, thinned | 335 | 1048576 | 19.3 ms | 57.1 ms | 63 ms |
 | Drift, 128 int., unsmeared | 1455 | 1048576 | 176.9 ms | 525.9 ms | 612 ms |
 | Drift and acceleration, 128 int. | 1991 | 524288 | 99.6 ms | 261.5 ms | 964 ms |
 
-On the same drift trials, ESAM evaluated the drift-frequency plane 1.7 to 2.6 times faster than hyperseti's dedoppler kernel. A search that
-combines six boxcar widths, smearing correction and `ddsk` was 4.1 to 6.5 times faster with hyperseti's masks, and 2.8 to 5.9 times faster with
-the default, exact smearing. The
-benchmarks page of the documentation gives the details and explains how to repeat the measurements.
+The benchmarks page of the documentation gives the details and explains how to repeat the measurements.
 
 ## Repository
 
@@ -77,7 +74,7 @@ benchmarks page of the documentation gives the details and explains how to repea
 |---|---|
 | `src/jetsum/` | the package |
 | `examples/` | a narrowband search and a pulse search |
-| `benchmarks/` | profiling scripts, the comparison with hyperseti, stored results |
+| `benchmarks/` | profiling scripts and stored results |
 | `docs/` | documentation, written as executed notebooks (`pixi run -e docs docs`) |
 | `CHANGELOG.md` | changes in each version |
 | `tests/` | tests, including a comparison with the original Python implementation |

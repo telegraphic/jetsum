@@ -2,10 +2,24 @@
 
 Notable changes to `jetsum` are recorded here, newest first. Versions follow [semantic versioning](https://semver.org).
 
-## Unreleased
+## 0.5.0 (2026-12-24)
+
+This version has breaking changes: `jetsum` no longer contains code for hyperseti. hyperseti can use `jetsum`, not the other way round.
+
+### Removed
+
+- **Breaking: the module `jetsum.hyperseti`** (`config_from_hyperseti`, `power_offsets`, `dedoppler` and `search_hits`), its page in the documentation, and
+  its tests. Everything that it did can be done with `NarrowbandConfig`, `NarrowbandSearch` and arrays. The section "From power to a table of hits" of
+  the narrowband page shows how, including the offsets for the spectral kurtosis.
+- **Breaking: the preset `'hyperseti'`** of `narrowband_preset` is now called `'unsmeared'`. Its settings are the same.
+- `benchmarks/compare_hyperseti.py` and its results.
 
 ### Added
 
+- **Explicit drift trials**: `NarrowbandConfig(shifts=...)` takes an array of total shifts in channels, in place of `max_drift`, `min_drift` and `plan`. The
+  trials keep the order of the array.
+- `MaskBank.to_tracks()` returns the start and length of every mask in every slice as two arrays, the inverse of `MaskBank.from_tracks`.
+- `NarrowbandConfig` is hashable, so it can be a key of a dictionary. `lines` is now always stored as a tuple of floats.
 - **`output='both'`** for `plan_masks` and `NarrowbandSearch.plan` returns a `JointResult` of two `SearchResult` tuples from one pass over the masks:
   `narrow`, the best trial one channel wide, chosen by `rank`, and `wide`, the best trial and boxcar width by S/N. The results are those of two plans with
   `output='max'`. For 2^20 channels, 193 trials and 2 widths this takes 21 ms instead of 41 ms, and 241 MiB instead of 432 MiB (NVIDIA RTX A4500).

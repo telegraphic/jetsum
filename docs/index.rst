@@ -35,7 +35,7 @@ plan on each block of data.
 Two configurations build the masks for common searches:
 
 * :doc:`Narrowband searches <usage/narrowband>` for technosignatures, with straight and curved drift, pulsed beacons and signals with
-  several lines. They can :doc:`replace the dedoppler stage of hyperseti <usage/hyperseti>`.
+  several lines.
 * :doc:`Dispersed pulse searches <usage/frb>` for fast radio bursts and single pulses, with a planner that chooses DM trials from the
   observing band.
 
@@ -50,7 +50,6 @@ The :doc:`quickstart <usage/quickstart>` shows how to install the package and ru
    usage/plans
    usage/narrowband
    usage/frb
-   usage/hyperseti
    usage/test_vectors
    usage/benchmarks
 

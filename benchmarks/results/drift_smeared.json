@@ -10,7 +10,7 @@
   {
    "case": "drift_smeared",
    "title": "Drift, 16 int., smeared, thinned",
-   "n_mask": 388,
+   "n_mask": 335,
    "n_slice": 16,
    "n_shift": 1048576,
    "output": "max",
@@ -18,22 +18,22 @@
    "dtype": "float32",
    "methods": {
     "planned": {
-     "time_s": 0.024731472018174827,
+     "time_s": 0.019279901986010373,
      "steps": [
       -1,
-      1,
+      2,
       5
      ],
-     "workspace_mib": 297.37530517578125,
-     "tile": 65536,
-     "gsamp_per_s": 16.450597348229547,
+     "workspace_mib": 2176.085361480713,
+     "tile": 524288,
+     "gsamp_per_s": 18.219644490666294,
      "variants": [
       "shared",
       "direct"
      ]
     },
     "textbook": {
-     "time_s": 0.06449500197777525,
+     "time_s": 0.05714338197140023,
      "steps": [
       -1,
       0,
@@ -42,9 +42,9 @@
       3,
       5
      ],
-     "workspace_mib": 589.7208099365234,
+     "workspace_mib": 543.2007255554199,
      "tile": 65536,
-     "gsamp_per_s": 6.308201806710514,
+     "gsamp_per_s": 6.147220340857828,
      "variants": [
       "shared",
       "direct",
@@ -54,22 +54,22 @@
      ]
     },
     "brute": {
-     "time_s": 0.06793846801156178,
+     "time_s": 0.06324390904046595,
      "steps": [
       -1,
       5
      ],
-     "workspace_mib": 24.574005126953125,
+     "workspace_mib": 21.06389617919922,
      "tile": 65536,
-     "gsamp_per_s": 5.988470154062977,
+     "gsamp_per_s": 5.554257561392065,
      "variants": [
       "direct"
      ]
     }
    },
-   "plan_s": 1.6121868469635956,
-   "ops": 8490,
-   "brute_ops": 47934
+   "plan_s": 0.5781107210204937,
+   "ops": 8328,
+   "brute_ops": 44161
   }
  ]
 }
