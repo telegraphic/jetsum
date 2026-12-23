@@ -67,7 +67,8 @@ with the planned steps, with every level of the tree as published, and with brut
 | Drift and acceleration, 128 int. | 1991 | 524288 | 99.6 ms | 261.5 ms | 964 ms |
 
 On the same drift trials, ESAM evaluated the drift-frequency plane 1.7 to 2.6 times faster than hyperseti's dedoppler kernel. A search that
-combines six boxcar widths, smearing correction and `ddsk` was 4.1 to 6.6 times faster. The
+combines six boxcar widths, smearing correction and `ddsk` was 4.1 to 6.5 times faster with hyperseti's masks, and 2.8 to 5.9 times faster with
+the default, exact smearing. The
 benchmarks page of the documentation gives the details and explains how to repeat the measurements.
 
 ## Repository

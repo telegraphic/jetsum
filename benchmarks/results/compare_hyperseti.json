@@ -3,25 +3,32 @@
   "n_time": 16,
   "n_trial": 783,
   "n_chan": 524288,
-  "hyperseti_plane_s": 0.01935673103434965,
-  "hyperseti_ddsk_s": 0.0332025529933162,
-  "esam_plane_s": 0.007945033023133874,
+  "hyperseti_plane_s": 0.019017506972886622,
+  "hyperseti_ddsk_s": 0.033097541017923504,
+  "esam_plane_s": 0.008227607992012054,
   "esam_plane_steps": [
    -1,
    1,
    5
   ],
-  "esam_ddsk_s": 0.03459734306670725,
-  "esam_max_s": 0.00687996600754559,
+  "esam_ddsk_s": 0.03438020002795383,
+  "esam_max_s": 0.006857822008896619,
   "esam_max_steps": [
    -1,
    1,
    5
   ],
-  "hyperseti_matched_s": 0.14223398204194382,
-  "esam_matched_s": 0.019873242999892682,
-  "esam_best_ddsk_s": 0.0018019870040006936,
+  "hyperseti_matched_s": 0.14085799199528992,
+  "esam_matched_s": 0.019878013990819454,
+  "esam_matched_ddsk_s": 0.0017503320123068988,
   "esam_matched_steps": [
+   -1,
+   1,
+   5
+  ],
+  "esam_exact_s": 0.022166783979628235,
+  "esam_exact_ddsk_s": 0.0017595760291442275,
+  "esam_exact_steps": [
    -1,
    1,
    5
@@ -31,29 +38,37 @@
   "n_time": 64,
   "n_trial": 721,
   "n_chan": 524288,
-  "hyperseti_plane_s": 0.06287230300949886,
-  "hyperseti_ddsk_s": 0.10722438798984513,
-  "esam_plane_s": 0.03623848001006991,
+  "hyperseti_plane_s": 0.06231074803508818,
+  "hyperseti_ddsk_s": 0.10641602298710495,
+  "esam_plane_s": 0.036072309012524784,
   "esam_plane_steps": [
    -1,
    1,
    7
   ],
-  "esam_ddsk_s": 0.11854774702806026,
-  "esam_max_s": 0.031872532970737666,
+  "esam_ddsk_s": 0.117526613001246,
+  "esam_max_s": 0.032186910044401884,
   "esam_max_steps": [
    -1,
    1,
    4,
    7
   ],
-  "hyperseti_matched_s": 0.17751284397672862,
-  "esam_matched_s": 0.04054752900265157,
-  "esam_best_ddsk_s": 0.002676122006960213,
+  "hyperseti_matched_s": 0.17538285395130515,
+  "esam_matched_s": 0.040008399984799325,
+  "esam_matched_ddsk_s": 0.002575063961558044,
   "esam_matched_steps": [
    -1,
    1,
    4,
+   7
+  ],
+  "esam_exact_s": 0.059812535997480154,
+  "esam_exact_ddsk_s": 0.0024887790204957128,
+  "esam_exact_steps": [
+   -1,
+   0,
+   3,
    7
   ]
  },
@@ -61,31 +76,39 @@
   "n_time": 128,
   "n_trial": 727,
   "n_chan": 524288,
-  "hyperseti_plane_s": 0.12297366204438731,
-  "hyperseti_ddsk_s": 0.21107904001837596,
-  "esam_plane_s": 0.04777202301193029,
+  "hyperseti_plane_s": 0.12136555596953258,
+  "hyperseti_ddsk_s": 0.20804362901253626,
+  "esam_plane_s": 0.0472591079887934,
   "esam_plane_steps": [
    -1,
    2,
    5,
    8
   ],
-  "esam_ddsk_s": 0.15405926603125408,
-  "esam_max_s": 0.046518435003235936,
+  "esam_ddsk_s": 0.15258193598128855,
+  "esam_max_s": 0.046861001988872886,
   "esam_max_steps": [
    -1,
    2,
    5,
    8
   ],
-  "hyperseti_matched_s": 0.2772172589902766,
-  "esam_matched_s": 0.052956803992856294,
-  "esam_best_ddsk_s": 0.004168950021266937,
+  "hyperseti_matched_s": 0.27463169500697404,
+  "esam_matched_s": 0.05225751898251474,
+  "esam_matched_ddsk_s": 0.004047730006277561,
   "esam_matched_steps": [
    -1,
    0,
    2,
    5,
+   8
+  ],
+  "esam_exact_s": 0.08315007505007088,
+  "esam_exact_ddsk_s": 0.0033482430153526366,
+  "esam_exact_steps": [
+   -1,
+   1,
+   4,
    8
   ]
  }

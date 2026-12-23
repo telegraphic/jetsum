@@ -23,12 +23,15 @@ def config_from_hyperseti(data_array: DataArray, config: dict[str, Any] | None =
     """Translate hyperseti settings to a ``NarrowbandConfig``.
 
     Reads ``max_dd``, ``min_dd``, ``plan``, ``apply_smearing_corr`` and ``kernel`` from the
-    ``dedoppler`` section and ``boxcar_search`` from ``hitsearch``. The smearing correction
-    becomes ``smearing='boxcar'`` with ``rank='mean'``, and the 'ddsk' kernel becomes
-    ``kurtosis='track'``, which are hyperseti's own definitions. Thinning with ``threshold``
-    needs exact smearing, so it selects that instead. An extra top-level section named ``esam``
-    may hold any ``NarrowbandConfig`` setting and takes precedence. hyperseti rejects sections
-    that it does not know, so remove ``esam`` before passing the same dictionary to hyperseti.
+    ``dedoppler`` section and ``boxcar_search`` from ``hitsearch``. The 'ddsk' kernel
+    becomes ``kurtosis='track'``, hyperseti's own definition. The smearing correction becomes
+    exact smearing with ``rank='mean'``. It recovers more S/N than hyperseti's boxcar when
+    ``boxcar_search`` is off, so the S/N differs slightly from hyperseti's; to reproduce that,
+    set ``smearing='boxcar'``.
+
+    An extra top-level section named ``esam`` may hold any ``NarrowbandConfig`` setting and takes
+    precedence. hyperseti rejects sections that it does not know, so remove ``esam`` before
+    passing the same dictionary to hyperseti.
 
     Args:
         data_array (DataArray): Data to search; gives the time and frequency resolution.
@@ -45,14 +48,12 @@ def config_from_hyperseti(data_array: DataArray, config: dict[str, Any] | None =
         foff=float(data_array.frequency.step.to('Hz').value),
         max_drift=values(dd.get('max_dd', 10.0)),
         min_drift=None if min_dd in (None, 'auto') else values(min_dd),
-        plan=dd.get('plan', 'stepped'), smearing='boxcar' if smear else False,
+        plan=dd.get('plan', 'stepped'), smearing=smear,
         rank='mean' if smear else 'snr', kurtosis='track' if sk else None,
         n_boxcar=int(boxcar.get('n_trials', 10)) if boxcar.get('enabled', False) else 1)
     esam = dict(config.get('esam', {}), **settings)
     if esam.get('threshold') is not None or 'step' in esam:
         out['plan'] = 'optimal'                    # thinning replaces the stepped plan
-    if esam.get('threshold') is not None and smear:
-        out['smearing'] = True
     return NarrowbandConfig.from_dict({**out, **esam})
 
 

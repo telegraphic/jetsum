@@ -47,23 +47,26 @@ def matched_filter(d, max_dd: float) -> dict:
     """Times of the combined boxcar and smearing search with ddsk, s."""
     config = {'dedoppler': {'max_dd': max_dd, 'plan': 'optimal'},
               'hitsearch': {'boxcar_search': {'enabled': True, 'n_trials': N_BOXCAR}}}
-    search = NarrowbandSearch(adapter.config_from_hyperseti(d, config))
+    # hyperseti's own smearing correction, for a like-for-like comparison, and the exact one
+    searches = {'matched': NarrowbandSearch(adapter.config_from_hyperseti(d, config, smearing='boxcar')),
+                'exact': NarrowbandSearch(adapter.config_from_hyperseti(d, config))}
     dedopp, filters = DedopplerMan(), SmearCorrMan()
 
     def theirs():
         plane, _ = dedoppler(d, max_dd, plan='optimal', kernel='ddsk', mm=dedopp)
-        for width in search.widths:
+        for width in searches['matched'].widths:
             filters.reduce_max(plane, width, True, 10.0)
 
     row = {'hyperseti_matched_s': fastest(theirs, 3)}
     dedopp = filters = None
     cp.get_default_memory_pool().free_all_blocks()
     offsets = adapter.power_offsets(d)
-    with search.plan(d.shape[2], 1) as plan:
-        row['esam_matched_s'] = fastest(lambda: plan(d.data))
-        result = plan(d.data)
-        row['esam_best_ddsk_s'] = fastest(lambda: plan.kurtosis(d.data, result, **offsets))
-        row['esam_matched_steps'] = [int(s) for s in plan.steps]
+    for name, search in searches.items():
+        with search.plan(d.shape[2], 1) as plan:
+            row[f'esam_{name}_s'] = fastest(lambda: plan(d.data))                                         # noqa: B023
+            result = plan(d.data)
+            row[f'esam_{name}_ddsk_s'] = fastest(lambda: plan.kurtosis(d.data, result, **offsets))        # noqa: B023
+            row[f'esam_{name}_steps'] = [int(s) for s in plan.steps]
     return row
 
 
@@ -103,7 +106,8 @@ def main() -> None:
               f"ESAM max {row['esam_max_s'] * 1e3:7.2f} ms {row['esam_max_steps']}")
         print(f"     with ddsk: hyperseti {row['hyperseti_ddsk_s'] * 1e3:7.2f} ms | ESAM {row['esam_ddsk_s'] * 1e3:7.2f} ms\n"
               f"     matched filter with ddsk: hyperseti {row['hyperseti_matched_s'] * 1e3:7.2f} ms | ESAM "
-              f"{row['esam_matched_s'] * 1e3:7.2f} + {row['esam_best_ddsk_s'] * 1e3:.2f} ms {row['esam_matched_steps']}")
+              f"{row['esam_matched_s'] * 1e3:7.2f} + {row['esam_matched_ddsk_s'] * 1e3:.2f} ms {row['esam_matched_steps']} | exact smearing "
+              f"{row['esam_exact_s'] * 1e3:7.2f} + {row['esam_exact_ddsk_s'] * 1e3:.2f} ms {row['esam_exact_steps']}")
     if args.json:
         with open(args.json, 'w') as fh:
             json.dump(rows, fh, indent=1)

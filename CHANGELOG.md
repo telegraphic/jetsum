@@ -9,7 +9,7 @@ Notable changes to `cuesam` are recorded here, newest first. Versions follow [se
 - **Spectral kurtosis along tracks**, hyperseti's `ddsk`. `EsamPlan.kurtosis` gives it for every mask or for the best mask at each shift, and
   `cuesam.kurtosis_at` for a list of hits. The values agree with those of hyperseti's kernel, up to the edges of the band.
 - **`matched` preset**, a search strategy that combines boxcars for signal width with correction of drift smearing, as in hyperseti's
-  matched filter. One pass covers all widths. With `ddsk` it was 4.1 to 6.6 times faster than hyperseti's kernels on an RTX A4500.
+  matched filter. One pass covers all widths. With `ddsk` it was 4.1 to 6.5 times faster than hyperseti's kernels on an RTX A4500.
 - `NarrowbandConfig.smearing='boxcar'`: hyperseti's smearing correction, a boxcar as wide as the drift in one integration.
 - `NarrowbandConfig.rank='mean'`: choose the best trial by S/N per root smearing channel, so that signals wider than every boxcar are not reported at
   the highest drift rate. `plan_masks` accepts the weights of any bank as `rank`, with `rank_threshold`.
@@ -21,9 +21,9 @@ Notable changes to `cuesam` are recorded here, newest first. Versions follow [se
 
 ### Changed
 
-- `cuesam.hyperseti.config_from_hyperseti` now translates `apply_smearing_corr` to hyperseti's own correction (`smearing='boxcar'`, `rank='mean'`) instead of
-  exact smearing, and reads `dedoppler.kernel`. hyperseti's defaults therefore add a `ddsk` column to hit tables. To keep the masks of version 0.1.0, put
-  `smearing: true`, `rank: snr` and `kurtosis: null` in the `esam` section.
+- `cuesam.hyperseti.config_from_hyperseti` reads `dedoppler.kernel`. hyperseti's defaults therefore add a `ddsk` column to hit tables.
+- `apply_smearing_corr` still selects exact smearing, and now also `rank='mean'`. Set `smearing: boxcar` in the `esam` section to reproduce hyperseti's S/N,
+  or `rank: snr` and `kurtosis: null` for the behaviour of version 0.1.0.
 
 ## 0.1.0 (2026-12-23)
 

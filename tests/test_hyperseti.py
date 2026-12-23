@@ -53,10 +53,10 @@ def test_config_translation(data):
     cfg = adapter.config_from_hyperseti(data, {
         'dedoppler': {'max_dd': 5.0, 'min_dd': -1.0}, 'hitsearch': {'boxcar_search': {'enabled': True, 'n_trials': 3}}})
     assert (cfg.max_drift, cfg.min_drift, cfg.n_boxcar, cfg.plan) == (5.0, -1.0, 3, 'stepped')
-    assert (cfg.smearing, cfg.rank, cfg.kurtosis) == ('boxcar', 'mean', 'track')      # hyperseti's defaults
+    assert (cfg.smearing, cfg.rank, cfg.kurtosis) == (True, 'mean', 'track')
     cfg = adapter.config_from_hyperseti(data, {'dedoppler': {'apply_smearing_corr': False, 'kernel': 'dedoppler'}})
     assert (cfg.smearing, cfg.rank, cfg.kurtosis) == (False, 'snr', None)
-    assert adapter.config_from_hyperseti(data, {'esam': {'threshold': 0.9}}).smearing is True
+    assert adapter.config_from_hyperseti(data, {'esam': {'smearing': 'boxcar'}}).smearing == 'boxcar'
     with pytest.raises(ValueError, match='unknown setting'):
         adapter.config_from_hyperseti(data, {'esam': {'max_dd': 3}})
 
@@ -106,7 +106,7 @@ def test_same_matched_filter_as_hyperseti(normalized, boxcar):
     from hyperseti.dedoppler import dedoppler
     from hyperseti.kernels.smear_corr import smearing_nchan
     theirs = dedoppler(normalized, max_dd=2.0, plan='stepped', boxcar_size=boxcar, apply_smearing_corr=True)
-    search = NarrowbandSearch(adapter.config_from_hyperseti(normalized, {'dedoppler': {'max_dd': 2.0}}))
+    search = NarrowbandSearch(adapter.config_from_hyperseti(normalized, {'dedoppler': {'max_dd': 2.0}}, smearing='boxcar'))
     ours = adapter.dedoppler(normalized, search, boxcar_size=boxcar)
     # Rounding error can make hyperseti's width one channel too small where the drift is a whole
     # number of channels per integration: compare the trials that have the same width
@@ -124,7 +124,7 @@ def test_matched_search_agrees_with_pipeline_stage(normalized):
     from hyperseti.dedoppler import dedoppler
     from hyperseti.kernels.smear_corr import SmearCorrMan
     config = {'dedoppler': {'max_dd': 4.0}, 'hitsearch': {'boxcar_search': {'enabled': True, 'n_trials': 6}}}
-    search = NarrowbandSearch(adapter.config_from_hyperseti(normalized, config))
+    search = NarrowbandSearch(adapter.config_from_hyperseti(normalized, config, smearing='boxcar'))
     assert search.widths == (1, 2, 4, 8, 16, 32)
     hits = adapter.search_hits(normalized, search, threshold=12.0).sort_values('channel_idx')
     beam0 = hits[hits['beam_idx'] == 0]
@@ -140,3 +140,19 @@ def test_matched_search_agrees_with_pipeline_stage(normalized):
         assert h['snr'] == pytest.approx(best[b, c], rel=1e-4)
         trial = int(np.argmin(np.abs(drift - h['drift_rate'])))
         assert h['ddsk'] == pytest.approx(float(sk.data[trial, b, c]), rel=5e-3, abs=2e-3)
+
+
+@pytest.mark.parametrize('boxcars', [False, True])
+def test_default_search_is_as_sensitive_as_hyperseti(normalized, boxcars):
+    """Exact smearing, the default, finds the same tones with at least about the same S/N."""
+    config = {'dedoppler': {'max_dd': 4.0}, 'hitsearch': {'boxcar_search': {'enabled': boxcars, 'n_trials': 6}}}
+    snr = {}
+    for smearing in (True, 'boxcar'):
+        search = NarrowbandSearch(adapter.config_from_hyperseti(normalized, config, smearing=smearing))
+        hits = adapter.search_hits(normalized, search, threshold=12.0).sort_values('channel_idx')
+        beam0 = hits[hits['beam_idx'] == 0]
+        np.testing.assert_allclose(beam0['channel_idx'], [t['channel'] for t in TONES], atol=8)
+        np.testing.assert_allclose(beam0['drift_rate'], [t['drift_rate'] for t in TONES], atol=0.07)
+        assert beam0['ddsk'].notna().all()
+        snr[smearing] = beam0['snr'].to_numpy()
+    assert np.all(snr[True] > 0.95 * snr['boxcar'])
