@@ -185,3 +185,21 @@ def test_ranked_maximum(rng, wide, variant, n_width):
     np.testing.assert_allclose(result.snr.get(), snr.reshape(-1, 800)[best, np.arange(800)], atol=1e-4)
     assert np.mean(result.mask.get() == best // n_width) > 0.99      # ties may go either way
     assert (result.snr.get() > threshold).any() and (result.snr.get() < threshold).any()
+
+
+@pytest.mark.gpu
+def test_best_masks_with_boxcars(rng, tracks):
+    """The SK of a result follows its boxcar as well as its mask."""
+    x, offset, row = noise(rng, 16, 300)
+    x[:, 150:154] += 3
+    widths = (1, 2, 4)
+    plan = plan_masks(tracks, 300, output='max', widths=widths, flags='estimate')
+    data = cp.asarray(x)
+    result = plan(data)
+    sk = plan.kurtosis(data, result, n_acc=N_ACC, shift_offset=offset, row_offset=row).get()
+    mask, width = result.mask.get(), result.width.get()
+    assert set(width) == {0, 1, 2}
+    for i, w in enumerate(widths):
+        expected = kurtosis(tracks, x, N_ACC, offset, row, w)
+        at = np.flatnonzero(width == i)
+        np.testing.assert_allclose(sk[at], expected[mask[at], at], atol=1e-4, rtol=1e-3)

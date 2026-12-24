@@ -465,6 +465,27 @@ def test_kurtosis_of_hits():
 
 
 @pytest.mark.gpu
+def test_kurtosis_of_lorentzian_hits():
+    """Lorentzian templates are centred on their channel, unlike boxcars, and so is the SK of their hits."""
+    cfg = narrowband_preset('matched', n_time=32, tsamp=18.253611, foff=2.7939677, max_drift=1.0)
+    n_acc = 102
+    noise = ((np.random.default_rng(3).gamma(n_acc, size=(32, 4096)) - n_acc) / np.sqrt(n_acc)).astype('f4')
+    tone = np.zeros_like(noise)
+    tone[::2, 1997:2004] = 40.0                     # broad, and on only half of the time
+    x = cp.asarray(noise + tone)[:, None]
+    for which in ('track', 'mask'):
+        s = NarrowbandSearch(with_settings(cfg, kurtosis=which))
+        plan = s.lorentzian_plan(4096, widths=(20,))
+        result = plan(x)
+        hits = find_hits(result.wide, 50.0, 5000, plan.widths)
+        assert hits['centred'].all() and abs(hits['channel'][0] - 2000) <= 2
+        assert 'centred' not in find_hits(result.narrow, 50.0, 5000)
+        assert s.kurtosis(x, hits, n_acc, np.full(4096, np.sqrt(n_acc)))[0] > 0.3
+    with pytest.raises(ValueError, match='Lorentzian'):
+        s.plan(4096, flags='estimate').kurtosis(x, result.wide)
+
+
+@pytest.mark.gpu
 def test_comb_stacking_gain():
     """Three equal lines give sqrt(3) more S/N in a comb search than one line does."""
     lines = (0.0, 500.0, -800.0)

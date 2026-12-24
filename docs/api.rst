@@ -26,6 +26,8 @@ Plans
 .. autoclass:: jetsum.LorentzianPlan
    :members:
 
+.. autoclass:: jetsum.LorentzianResult
+
 .. autoclass:: jetsum.SearchResult
 
 .. autoclass:: jetsum.JointResult

@@ -176,23 +176,37 @@ __device__ __forceinline__ void stage(const in_t* __restrict__ src, const Terms&
             continue;
         }
         // A strong sample (RFI) leaves a rounding error in all totals after it, which is a fixed
-        // fraction of its own size. Compare the sum of |x| with the noise, measured as the mean step
-        // between neighbours in the quietest run of 16 samples. Runs without any noise are blanked.
-        float total = 0.0f, size = 0.0f, step = 0.0f, quiet = 3.402823466e38f, last = sv[0];
+        // fraction of its own size. Compare the sum of |x| with the noise, judged from the steps
+        // between neighbours. Runs without any noise are blanked.
+        float size = 0.0f;
+        for (int k = 0; k < n; k++) size += fabsf(sv[k]);
+        const float small = size * (1.0f / 1.5e5f);
+        float total = 0.0f, step = 0.0f, quiet = 3.402823466e38f, last = sv[0], before = sv[0];
+        int n_step = 0, n_small = 0, n_step2 = 0, n_small2 = 0;
         for (int k = 0; k < n; k++) {
             const float x = sv[k];
             sv[k] = total;
             total += x;
-            size += fabsf(x);
-            step += fabsf(x - last);
+            const float d = fabsf(x - last), d2 = fabsf(x - before);
+            before = last;
             last = x;
+            step += d;
+            n_step += d > 0.0f;
+            n_small += d > 0.0f && d < small;
+            n_step2 += d2 > 0.0f;
+            n_small2 += d2 > 0.0f && d2 < small;
             if ((k & 15) == 15) {
                 if (step > 0.0f) quiet = fminf(quiet, step);
                 step = 0.0f;
             }
         }
-        // The error in S/N stays below about 0.01. NaN and infinity fail the test too
-        if (!(size <= 1e5f / 16 * quiet)) *rough = 1;
+        // Two tests, which together keep the error in S/N below about 0.01. The mean step in the
+        // quietest run of 16 samples finds noise that is weaker in part of the window, but periodic
+        // interference can put a strong sample into every run. So sum by sample as well if over a quarter
+        // of the steps are small beside the total, as they are if that many miss the strong samples.
+        // Steps over two samples cover a comb on every second one. NaN and infinity count as strong too
+        if (!(size <= 1e5f / 16 * quiet) || !(size <= 3.402823466e38f) || 4 * n_small > n_step
+                || 4 * n_small2 > n_step2) *rough = 1;
     }
     __syncthreads();
     if (rough && *rough) load(src, T, G, g, i0, s);

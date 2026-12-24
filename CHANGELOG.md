@@ -12,6 +12,8 @@ Notable changes to `jetsum` are recorded here, newest first. Versions follow [se
   full plane is never materialized, reuses a single forward `rfft` per chunk across all widths, supports `output='both'` (`JointResult(narrow, wide)`)
   and narrowest-template selection (`width_tol`), and normalizes every `(mask, template)` by `filter_norms(bank, kernels)` to account exactly for the
   channel correlation introduced by drift smearing.
+- `LorentzianResult`, the `wide` result of a `LorentzianPlan`. `find_hits` marks its hits as `centred`, because a template is centred on its channel
+  while a boxcar starts at it.
 - `LorentzianPlan.execute` accepts `valid` and `min_valid`, like `EsamPlan.execute`, so that blanked samples and the edges of the data do not lower the
   S/N. Chunks with missing samples take about twice as long. Samples that are not finite are left out, instead of spreading over a whole chunk.
 - GitHub Actions workflow (`publish.yml`) that uploads a version to PyPI when its GitHub release is published.
@@ -25,7 +27,14 @@ Notable changes to `jetsum` are recorded here, newest first. Versions follow [se
 
 - Running totals in the shared kernel variant lost weak signals next to very strong samples, such as RFI: the error in S/N was 0.08 beside samples of
   10^6 times the noise, and 1 at 10^7. Each block now checks its samples, and sums them one by one if the totals would be too coarse. Without such samples,
-  searches of float32 data take up to 25 % longer than in version 0.5.0 (2^20 channels, NVIDIA RTX A4500). This also applies to 16-bit data.
+  searches of float32 data take up to 25 % longer than in version 0.5.0 (2^20 channels, NVIDIA RTX A4500). This also applies to 16-bit data. The check holds
+  where periodic interference puts a strong sample into every short run of samples (an error in S/N of 4 for a comb every 12 channels at 10^6 times the
+  noise), and in launch blocks of fewer than 32 samples.
+- `EsamPlan.kurtosis` ignored the boxcar of a result, and measured the SK along the mask alone.
+- `NarrowbandSearch.kurtosis` measured the SK of Lorentzian hits off their centre, by half the template width.
+- `LorentzianPlan` spread the rounding error of a very strong sample over its whole chunk: the error in S/N was 0.04 for samples of 10^6 times the noise,
+  and 14 at 10^8. Such chunks are now filtered in double precision, which takes longer.
+- `lorentzian_convolve_cpu` failed when a template was longer than the data.
 - `EsamPlan.execute` with `valid` works on strided data in plans of a single step, also with a single beam.
 - Wisdom whose steps no longer fit in shared memory is ignored.
 

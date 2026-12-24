@@ -267,3 +267,33 @@ def test_valid_mask_with_one_strided_beam(rng):
     ref = plan(cp.asarray(x.transpose(1, 0, 2).copy()), valid=cp.asarray(valid.transpose(1, 0, 2).copy()))
     for a, b in zip(got, ref):
         cp.testing.assert_array_equal(a, b)
+
+
+@pytest.mark.parametrize('period', [2, 3, 6, 12])
+def test_float32_shared_survives_periodic_interference(rng, period):
+    """A comb can put a strong sample into every short run, which then no longer measures the noise."""
+    starts = np.zeros((4, 16), int) + np.arange(4)[:, None] * np.arange(16)     # drifts of 0 to 3 channels
+    bank = MaskBank.from_tracks(starts, np.full((4, 16), 1) + np.arange(4)[:, None])
+    x = rng.normal(size=(16, 2048)).astype('f4')
+    x[:, ::period] = 1e6
+    expected = brute_force(bank, x)
+    clean = np.abs(expected) < 100                  # masks and shifts that touch no tooth
+    plan = plan_masks(bank, 2048, steps=[-1, 'out'], tuning={'variant': 'shared', 'block': 256})
+    assert [t.variant for t in plan.tunings.values()] == ['shared']
+    got = plan(cp.asarray(x))
+    if period >= 6:
+        assert clean.any()
+    np.testing.assert_allclose(got.get()[clean], expected[clean], atol=1e-4)
+
+
+@pytest.mark.parametrize('block', [4, 8, 16])
+def test_float32_shared_survives_spike_in_small_blocks(rng, block):
+    """Small launch blocks stage windows shorter than the run of samples that measures the noise."""
+    bank = MaskBank.from_tracks(np.arange(4)[:, None] * np.arange(4), 3)
+    x = rng.normal(size=(4, 4096)).astype('f4')
+    x[:, 2000] = 1e7
+    expected = brute_force(bank, x)
+    clean = np.abs(expected) < 1e4                  # outputs that do not include the spike
+    plan = plan_masks(bank, 4096, steps=[-1, 'out'], tuning={'variant': 'shared', 'block': block, 'unroll': 1})
+    assert [t.variant for t in plan.tunings.values()] == ['shared']
+    np.testing.assert_allclose(plan(cp.asarray(x)).get()[clean], expected[clean], atol=1e-4)

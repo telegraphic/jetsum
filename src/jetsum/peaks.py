@@ -4,7 +4,7 @@ from __future__ import annotations
 import numpy as np
 
 from .gpu import cp, to_numpy
-from .plan import SearchResult
+from .plan import LorentzianResult, SearchResult
 
 
 def find_hits(result: SearchResult, threshold: float, min_distance: int = 1,
@@ -23,7 +23,8 @@ def find_hits(result: SearchResult, threshold: float, min_distance: int = 1,
         widths (tuple of int): Boxcar widths of the plan.
 
     Returns:
-        dict of arrays: ``channel``, ``beam``, ``snr``, ``mask`` and ``width``, brightest first.
+        dict of arrays: ``channel``, ``beam``, ``snr``, ``mask`` and ``width``, brightest first. Hits of a
+        Lorentzian search also have ``centred``, all True: ``channel`` is their middle, not their start.
     """
     where = cp.nonzero(result.snr >= threshold)
     snr, mask, width = (to_numpy(a[where]) for a in result)
@@ -36,5 +37,8 @@ def find_hits(result: SearchResult, threshold: float, min_distance: int = 1,
             keep.append(i)
             alive &= (np.abs(channel - channel[i]) >= min_distance) | (beam != beam[i])
     keep = np.array(keep, dtype=int)
-    return {'channel': channel[keep], 'beam': beam[keep], 'snr': snr[keep], 'mask': mask[keep],
+    hits = {'channel': channel[keep], 'beam': beam[keep], 'snr': snr[keep], 'mask': mask[keep],
             'width': np.asarray(widths)[width[keep]]}
+    if isinstance(result, LorentzianResult):
+        hits['centred'] = np.ones(keep.size, bool)
+    return hits

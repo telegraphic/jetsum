@@ -21,7 +21,7 @@ from .lorentzian import (DEFAULT_LORENTZIAN_WIDTHS, LorentzianPlan, effective_wi
                          lorentzian_bank, lorentzian_kernel, plan_lorentzian)
 from .narrowband import NarrowbandConfig, NarrowbandSearch, narrowband_preset
 from .peaks import find_hits
-from .plan import EsamPlan, JointResult, SearchResult, plan_masks
+from .plan import EsamPlan, JointResult, LorentzianResult, SearchResult, plan_masks
 from .signals import Sweeps, greedy_prune, greedy_prune_ordered, snr_recovery
 from .tree import EsamTree
 from .wisdom import export_wisdom, forget_wisdom, import_wisdom
@@ -32,7 +32,8 @@ except PackageNotFoundError:       # source tree without an installation
     __version__ = 'unknown'
 
 __all__ = ['DEFAULT_LORENTZIAN_WIDTHS', 'HAS_CUPY', 'DMPlan', 'EsamPlan', 'EsamTree', 'FRBConfig', 'FRBSearch',
-           'JointResult', 'LorentzianPlan', 'MaskBank', 'NarrowbandConfig', 'NarrowbandSearch', 'SearchResult',
+           'JointResult', 'LorentzianPlan', 'LorentzianResult', 'MaskBank', 'NarrowbandConfig', 'NarrowbandSearch',
+           'SearchResult',
            'Sweeps', 'dispersion_delay', 'effective_width', 'export_wisdom', 'filter_norms', 'find_hits',
            'forget_wisdom', 'frb_preset', 'greedy_prune', 'greedy_prune_ordered', 'import_wisdom', 'kurtosis_at',
            'lorentzian_bank', 'lorentzian_kernel', 'narrowband_preset', 'normalize_channels', 'plan_lorentzian',

@@ -37,6 +37,14 @@ class SearchResult(NamedTuple):
     width: cp.ndarray    #: index into ``plan.widths`` of the boxcar that gave the maximum
 
 
+class LorentzianResult(SearchResult):
+    """A ``SearchResult`` of Lorentzian templates: ``width`` indexes ``LorentzianPlan.widths``.
+
+    Templates are centred on their channel, while a boxcar starts at it.
+    """
+    __slots__ = ()
+
+
 class JointResult(NamedTuple):
     """Output of a plan with ``output='both'``: two searches from one pass over the masks."""
     narrow: SearchResult     #: best mask at a width of one sample, chosen by ``rank`` if the plan has it
@@ -644,8 +652,8 @@ class EsamPlan:
         """Spectral kurtosis along the tracks of the plan (see ``jetsum.kurtosis``).
 
         A plan with ``output='max'`` or 'both' needs a ``result`` of its own and gives the SK along
-        the best mask at each shift. That reads each track once, so it adds little to the search. To get
-        the SK only at a list of hits, use ``jetsum.kurtosis_at``.
+        the best mask at each shift, widened by its best boxcar. That reads each track once, so it
+        adds little to the search. To get the SK only at a list of hits, use ``jetsum.kurtosis_at``.
 
         A plan with ``output='plane'`` gives the SK of every mask at every shift, and needs
         masks of one sample per slice. It evaluates the tree twice more, on the power and on
@@ -674,9 +682,13 @@ class EsamPlan:
         if self.output != 'plane':
             if result is None:
                 raise ValueError("pass the result of this plan: the SK is measured along its best masks")
+            if isinstance(result, LorentzianResult):
+                raise ValueError("the widths of a Lorentzian result are not boxcars of this plan: "
+                                 "use NarrowbandSearch.kurtosis on its hits")
             shift = cp.arange(self.out_start, self.out_start + self.n_out)
             batch = cp.arange(self.n_batch)[:, None] if self.has_batch else 0
-            return kurtosis_at(self.bank, x, result.mask, shift, batch, n_acc=n_acc, **offsets)
+            width = cp.asarray(self.widths, dtype=cp.int32)[result.width]
+            return kurtosis_at(self.bank, x, result.mask, shift, batch, width, n_acc=n_acc, **offsets)
         if not self.kernels.unit:
             raise ValueError("the SK plane needs masks of one sample per slice; for wider masks use output='max' "
                              "or jetsum.kurtosis_at")

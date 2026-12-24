@@ -384,11 +384,15 @@ class NarrowbandSearch:
                 (n_beam, n_time).
         """
         kwargs = dict(n_acc=n_acc, shift_offset=shift_offset, row_offset=row_offset)
+        # Lorentzian widths may be fractions, and their templates are centred on the hit's channel
+        width = np.maximum(np.rint(hits['width']).astype(int), 1)
+        centred = np.asarray(hits.get('centred', False))
         if self.config.kurtosis == 'mask':
-            return kurtosis_at(self.bank, x, hits['mask'], hits['channel'], hits['beam'], hits['width'], **kwargs).get()
-        # The running sum starts at the hit's channel; the track runs through its middle
-        return kurtosis_at(self.track_bank, x, hits['mask'], hits['channel'] + hits['width'] // 2,
-                           hits['beam'], **kwargs).get()
+            start = hits['channel'] - np.where(centred, (width - 1) // 2, 0)
+            return kurtosis_at(self.bank, x, hits['mask'], start, hits['beam'], width, **kwargs).get()
+        # A boxcar starts at the hit's channel; the track runs through its middle
+        middle = hits['channel'] + np.where(centred, 0, width // 2)
+        return kurtosis_at(self.track_bank, x, hits['mask'], middle, hits['beam'], **kwargs).get()
 
     def summary(self) -> str:
         """Description of the trials."""

@@ -12,13 +12,18 @@ import numpy as np
 
 from .bank import MaskBank
 from .gpu import cp, require_cupy
-from .plan import EsamPlan, JointResult, SearchResult, _free_memory
+from .plan import EsamPlan, JointResult, LorentzianResult, SearchResult, _free_memory
 
 #: Default Lorentzian FWHM bank in channels (matching bliss-broadened-signals).
 DEFAULT_LORENTZIAN_WIDTHS: tuple[int, ...] = (1, 3, 8, 20, 50, 120)
 
 MIN_CHUNK = 4096
 DEFAULT_MAX_CHUNK = 65536
+
+#: A float32 FFT spreads a rounding error of about 1e-7 of the largest values over its whole chunk. Above this
+#: ratio of a row's L2 norm to the 25th percentile of the steps between neighbours (about half the noise),
+#: the chunk is filtered in float64 instead, which keeps the error in S/N below about 0.01.
+PRECISE_RATIO = 3e5
 
 
 def _next_pow2(n: int) -> int:
@@ -144,8 +149,10 @@ def lorentzian_convolve_cpu(plane: np.ndarray, kernels: Sequence[np.ndarray],
     for wi, k in enumerate(kernels):
         k64 = np.asarray(k, dtype=np.float64)
         conv = np.empty_like(plane)
+        half = k64.size // 2
         for m in range(n_mask):
-            conv[m] = np.convolve(plane[m], k64, mode='same')
+            # not mode='same', which returns the kernel's length when that exceeds the data's
+            conv[m] = np.convolve(plane[m], k64)[half:half + n_shift]
         snr_w = conv / norms[:, wi:wi + 1]
         m_w = np.argmax(snr_w, axis=0).astype(np.int32)
         s_all[wi] = snr_w[m_w, np.arange(n_shift)]
@@ -280,6 +287,7 @@ class LorentzianPlan:
         self._plane_buf = cp.empty((bank.n_mask, self._plane_len), dtype=cp.float32)
         self._in_buf = cp.empty((bank.n_row, self._in_len), dtype=self.dtype)
         self._count_buf = self._fk2 = None              # workspace for a validity mask, made on first use
+        self._fk64 = None                               # kernels in double precision, made on first use
 
     def _choose_chunk(self, chunk: int | None, budget: int) -> int:
         if chunk is not None:
@@ -316,6 +324,8 @@ class LorentzianPlan:
             arrays.append(self.rank)
         if self._count_buf is not None:
             arrays += [self._count_buf, *self._fk2]
+        if self._fk64 is not None:
+            arrays += self._fk64
         return self._esam.workspace_bytes + sum(a.nbytes for a in arrays)
 
     def destroy(self) -> None:
@@ -324,7 +334,7 @@ class LorentzianPlan:
             self._esam.destroy()
         self._esam = None
         self._plane_buf = self._in_buf = self._inv_norms = self._inv_bank_norm = self.rank = None
-        self._fk = self._fk2 = self._count_buf = None
+        self._fk = self._fk2 = self._fk64 = self._count_buf = None
         self._destroyed = True
 
     def _check_alive(self) -> None:
@@ -367,6 +377,18 @@ class LorentzianPlan:
         cp.cumsum(gaps if self.has_batch else gaps[None], axis=1, out=bad[:, 1:])
         inside = [cp.asarray(np.clip(a, 0, self.n_shift)) for a in (first, stop)]
         return (first < 0) | (stop > self.n_shift) | (bad[:, inside[1]] > bad[:, inside[0]]).get()
+
+    def _needs_double(self) -> bool:
+        """Whether the plane of the current chunk is too strong for float32 FFTs (see ``PRECISE_RATIO``)."""
+        plane, scale = self._plane_buf, self._inv_bank_norm[:, None]
+        # Steps between neighbours in a sample of the plane; the zeros of blanked data and padding do not count
+        rows = slice(None, None, max(1, self.bank.n_mask // 8))
+        step = cp.abs(cp.diff(plane[rows], axis=1)[:, ::8] * scale[rows]).ravel()
+        step = step[step > 0]
+        if step.size == 0:
+            return False
+        strongest = float((cp.linalg.norm(plane, axis=1) * self._inv_bank_norm).max())
+        return strongest > PRECISE_RATIO * float(cp.percentile(step, 25))
 
     @staticmethod
     def _correction(fraction: cp.ndarray, min_valid: float) -> cp.ndarray:
@@ -477,23 +499,39 @@ class LorentzianPlan:
                     narrow_mask[b, c:c1] = nm
                     narrow_snr[b, c:c1] = cp.take_along_axis(raw_snr, nm[None, :], axis=0)[0]
 
-                # 3. Single forward FFT per chunk, reused across all Lorentzian widths
-                F = cp.fft.rfft(self._plane_buf, n=n_fft, axis=-1)
-                F_count = cp.fft.rfft(self._count_buf, n=n_fft, axis=-1) if correct else None
+                # 3. Single forward FFT per chunk, reused across all Lorentzian widths. A chunk with very
+                # strong samples is done in double precision, a few masks at a time to save memory
+                precise = self._needs_double()
+                if precise and self._fk64 is None:
+                    self._fk64 = [cp.fft.rfft(cp.asarray(k, dtype=cp.float64), n=n_fft) for k in self.kernels]
+                fk = self._fk64 if precise else self._fk
+                n_mask = self.bank.n_mask
+                step = max(1, n_mask // 4) if precise else n_mask
                 s_all = cp.empty((n_w, w_here), dtype=cp.float32)
                 m_all = cp.empty((n_w, w_here), dtype=cp.int32)
-                for wi, (fk_w, h_w) in enumerate(zip(self._fk, self._half)):
-                    start = halo + h_w
-                    conv = cp.fft.irfft(F * fk_w[None, :], n=n_fft, axis=-1)[:, start:start + w_here]
-                    snr_w = conv * self._inv_norms[:, wi:wi + 1]
-                    if correct:
-                        # The valid noise variance is a convolution too, with the squared template
-                        fraction = cp.fft.irfft(F_count * self._fk2[wi][None, :], n=n_fft, axis=-1)
-                        snr_w *= self._correction(fraction[:, start:start + w_here], min_valid)
-                    mw = cp.argmax(snr_w, axis=0).astype(cp.int32)
-                    m_all[wi] = mw
-                    s_all[wi] = cp.take_along_axis(snr_w, mw[None, :], axis=0)[0]
-                del F, F_count
+                for first in range(0, n_mask, step):
+                    rows = slice(first, first + step)
+                    plane = self._plane_buf[rows]
+                    F = cp.fft.rfft(plane.astype(cp.float64) if precise else plane, n=n_fft, axis=-1)
+                    F_count = cp.fft.rfft(self._count_buf[rows], n=n_fft, axis=-1) if correct else None
+                    for wi, (fk_w, h_w) in enumerate(zip(fk, self._half)):
+                        start = halo + h_w
+                        conv = cp.fft.irfft(F * fk_w[None, :], n=n_fft, axis=-1)[:, start:start + w_here]
+                        snr_w = conv.astype(cp.float32, copy=False) * self._inv_norms[rows, wi:wi + 1]
+                        if correct:
+                            # The valid noise variance is a convolution too, with the squared template
+                            fraction = cp.fft.irfft(F_count * self._fk2[wi][None, :], n=n_fft, axis=-1)
+                            snr_w *= self._correction(fraction[:, start:start + w_here], min_valid)
+                        mw = cp.argmax(snr_w, axis=0).astype(cp.int32)
+                        best = cp.take_along_axis(snr_w, mw[None, :], axis=0)[0]
+                        if first:
+                            better = best > s_all[wi]
+                            best = cp.where(better, best, s_all[wi])
+                            mw = cp.where(better, mw + first, m_all[wi])
+                        else:
+                            mw += first
+                        s_all[wi], m_all[wi] = best, mw
+                    del F, F_count
 
                 # 4. Select best width (narrowest within width_tol of max, or pure argmax)
                 if self.width_tol > 0.0 and n_w > 1:
@@ -508,13 +546,13 @@ class LorentzianPlan:
                 wide_mask[b, c:c1] = cp.take_along_axis(m_all, best_wi[None, :], axis=0)[0]
 
         if not self.has_batch:
-            wide = SearchResult(wide_snr[0], wide_mask[0], wide_width[0])
+            wide = LorentzianResult(wide_snr[0], wide_mask[0], wide_width[0])
             if self.output == 'max':
                 return wide
             narrow = SearchResult(narrow_snr[0], narrow_mask[0], narrow_width[0])
             return JointResult(narrow=narrow, wide=wide)
 
-        wide = SearchResult(wide_snr, wide_mask, wide_width)
+        wide = LorentzianResult(wide_snr, wide_mask, wide_width)
         if self.output == 'max':
             return wide
         narrow = SearchResult(narrow_snr, narrow_mask, narrow_width)

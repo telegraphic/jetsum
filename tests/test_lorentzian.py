@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from jetsum import (DEFAULT_LORENTZIAN_WIDTHS, NarrowbandConfig, NarrowbandSearch, effective_width, filter_norms,
+from jetsum import (DEFAULT_LORENTZIAN_WIDTHS, MaskBank, NarrowbandConfig, NarrowbandSearch, effective_width, filter_norms,
                     lorentzian_bank, lorentzian_kernel, plan_lorentzian, plan_masks)
 from jetsum.gpu import cp
 from jetsum.lorentzian import lorentzian_convolve_cpu
@@ -275,3 +275,35 @@ def test_bad_samples_do_not_spread(rng, bad):
     for a, b in ((got.narrow, ref.narrow), (got.wide, ref.wide)):
         assert bool(cp.isfinite(a.snr).all())
         cp.testing.assert_allclose(a.snr[:, 2500:3500], b.snr[:, 2500:3500], atol=1e-4)
+
+
+def test_cpu_reference_with_templates_longer_than_the_data(rng):
+    plane = rng.normal(size=(2, 50))
+    kernel = lorentzian_kernel(8)
+    assert kernel.size > 50
+    snr, mask, width = lorentzian_convolve_cpu(plane, [kernel])
+    half = kernel.size // 2
+    expected = np.stack([np.convolve(row, kernel.astype(float))[half:half + 50] for row in plane])
+    np.testing.assert_allclose(snr, expected.max(axis=0), rtol=1e-6)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize('blank', [False, True])
+def test_extreme_samples_do_not_spread(rng, blank):
+    """A float32 FFT would leave a rounding error from a very strong sample all over its chunk."""
+    bank = MaskBank.from_tracks(np.arange(10)[:, None] * np.arange(8) // 4, np.ones((10, 8), int))
+    n = 16384
+    x = rng.normal(size=(8, n)).astype('f4')
+    valid = np.ones_like(x, dtype=bool)
+    if blank:
+        valid[:2, 9000:9200] = False
+        x[~valid] = 0
+    plan = plan_lorentzian(bank, n, widths=(1, 8), width_tol=0)
+    kwargs = dict(valid=cp.asarray(valid)) if blank else {}
+    clean = plan(cp.asarray(x), **kwargs)
+    x[:, 1000] = 1e8
+    got = plan(cp.asarray(x), **kwargs)
+    far = slice(8000, None)                         # further from the spike than any template reaches
+    cp.testing.assert_allclose(got.wide.snr[far], clean.wide.snr[far], atol=1e-4)
+    same = cp.mean(got.wide.mask[far] == clean.wide.mask[far])
+    assert float(same) > 0.999
