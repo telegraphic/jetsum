@@ -9,6 +9,7 @@ from .bank import EMPTY, MaskBank
 from .config import ConfigMixin
 from .gpu import cp
 from .kurtosis import kurtosis_at
+from .lorentzian import DEFAULT_LORENTZIAN_WIDTHS, LorentzianPlan, plan_lorentzian
 from .plan import EsamPlan, plan_masks
 from .signals import Sweeps, greedy_prune
 
@@ -341,6 +342,27 @@ class NarrowbandSearch:
             kwargs.setdefault('widths', self.widths)
             kwargs.setdefault('rank', self.rank_weights)
         return plan_masks(self.bank, n_chan, n_beam, output=output, **kwargs)
+
+    def lorentzian_plan(self, n_chan: int, n_beam: int | None = 1, *,
+                        widths=DEFAULT_LORENTZIAN_WIDTHS, output: str = 'both',
+                        **kwargs) -> LorentzianPlan:
+        """Plan a Lorentzian matched-filter bank search for data of shape ``(n_time, n_beam, n_chan)``.
+
+        Args:
+            n_chan (int): Channels per gulp.
+            n_beam (int): Beams, or None for data of shape ``(n_time, n_chan)``.
+            widths (sequence of int or float): Lorentzian FWHM widths in channels
+                (default: ``(1, 3, 8, 20, 50, 120)``).
+            output (str): ``'both'`` (default: single-channel ``narrow`` + Lorentzian ``wide``)
+                or ``'max'`` (Lorentzian bank only).
+            **kwargs: Passed to ``plan_lorentzian`` (e.g. ``width_tol``, ``flags``, ``chunk``).
+
+        Returns:
+            LorentzianPlan: Reusable GPU plan for the Lorentzian filter bank.
+        """
+        kwargs.setdefault('normalize', True)
+        kwargs.setdefault('rank', self.rank_weights)
+        return plan_lorentzian(self.bank, n_chan, n_beam, widths=widths, output=output, **kwargs)
 
     def kurtosis(self, x: cp.ndarray, hits: dict[str, np.ndarray], n_acc: float = 1.0, shift_offset=None,
                  row_offset=None) -> np.ndarray:

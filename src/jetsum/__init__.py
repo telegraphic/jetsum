@@ -17,6 +17,8 @@ from .bank import MaskBank
 from .frb import DMPlan, FRBConfig, FRBSearch, dispersion_delay, frb_preset, normalize_channels
 from .gpu import HAS_CUPY
 from .kurtosis import kurtosis_at
+from .lorentzian import (DEFAULT_LORENTZIAN_WIDTHS, LorentzianPlan, effective_width, filter_norms,
+                         lorentzian_bank, lorentzian_kernel, plan_lorentzian)
 from .narrowband import NarrowbandConfig, NarrowbandSearch, narrowband_preset
 from .peaks import find_hits
 from .plan import EsamPlan, JointResult, SearchResult, plan_masks
@@ -29,7 +31,9 @@ try:
 except PackageNotFoundError:       # source tree without an installation
     __version__ = 'unknown'
 
-__all__ = ['HAS_CUPY', 'DMPlan', 'EsamPlan', 'EsamTree', 'FRBConfig', 'FRBSearch', 'JointResult', 'MaskBank',
-           'NarrowbandConfig', 'NarrowbandSearch', 'SearchResult', 'Sweeps', 'dispersion_delay', 'export_wisdom', 'find_hits',
+__all__ = ['DEFAULT_LORENTZIAN_WIDTHS', 'HAS_CUPY', 'DMPlan', 'EsamPlan', 'EsamTree', 'FRBConfig', 'FRBSearch',
+           'JointResult', 'LorentzianPlan', 'MaskBank', 'NarrowbandConfig', 'NarrowbandSearch', 'SearchResult',
+           'Sweeps', 'dispersion_delay', 'effective_width', 'export_wisdom', 'filter_norms', 'find_hits',
            'forget_wisdom', 'frb_preset', 'greedy_prune', 'greedy_prune_ordered', 'import_wisdom', 'kurtosis_at',
-           'narrowband_preset', 'normalize_channels', 'plan_masks', 'snr_recovery']
+           'lorentzian_bank', 'lorentzian_kernel', 'narrowband_preset', 'normalize_channels', 'plan_lorentzian',
+           'plan_masks', 'snr_recovery']
