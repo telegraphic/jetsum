@@ -361,7 +361,8 @@ class NarrowbandSearch:
             LorentzianPlan: Reusable GPU plan for the Lorentzian filter bank.
         """
         kwargs.setdefault('normalize', True)
-        kwargs.setdefault('rank', self.rank_weights)
+        if output == 'both':
+            kwargs.setdefault('rank', self.rank_weights)
         return plan_lorentzian(self.bank, n_chan, n_beam, widths=widths, output=output, **kwargs)
 
     def kurtosis(self, x: cp.ndarray, hits: dict[str, np.ndarray], n_acc: float = 1.0, shift_offset=None,

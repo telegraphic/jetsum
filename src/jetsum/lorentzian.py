@@ -182,7 +182,7 @@ class LorentzianPlan:
     """
 
     def __init__(self, bank: MaskBank, n_shift: int, n_batch: int | None = None, *,
-                 widths: Sequence[int | float] = DEFAULT_LORENTZIAN_WIDTHS,
+                 widths: Sequence[int | float] | None = None,
                  kernels: Sequence[np.ndarray] | None = None,
                  dtype: str = 'float32', output: str = 'both', normalize: bool = True,
                  flags: str = 'estimate', rank: np.ndarray | None = None,
@@ -197,11 +197,11 @@ class LorentzianPlan:
             raise ValueError("n_shift must be at least 1")
 
         if kernels is None:
-            raw_widths = [float(w) for w in widths]
+            raw_widths = [float(w) for w in (DEFAULT_LORENTZIAN_WIDTHS if widths is None else widths)]
             if not raw_widths or any(w <= 0 or not np.isfinite(w) for w in raw_widths):
                 raise ValueError("widths must be a non-empty sequence of positive finite numbers")
-            if raw_widths != sorted(raw_widths):
-                raise ValueError("widths must be sorted in ascending order")
+            if len(set(raw_widths)) != len(raw_widths) or raw_widths != sorted(raw_widths):
+                raise ValueError("widths must be strictly increasing")
             # Preserve integer type when all widths are whole numbers
             self.widths: tuple[int | float, ...] = tuple(
                 int(w) if float(w).is_integer() else float(w) for w in raw_widths
@@ -214,9 +214,16 @@ class LorentzianPlan:
             for i, k in enumerate(self.kernels):
                 if k.ndim != 1 or k.size == 0 or k.size % 2 == 0 or not np.all(np.isfinite(k)):
                     raise ValueError(f"kernel {i} must be a non-empty odd-length finite 1-D array")
-            self.widths = tuple(widths) if len(widths) == len(self.kernels) else tuple(range(1, len(self.kernels) + 1))
+            if widths is None:
+                self.widths = tuple(range(1, len(self.kernels) + 1))
+            elif len(widths) != len(self.kernels):
+                raise ValueError(f"widths ({len(widths)}) and kernels ({len(self.kernels)}) must have the same length")
+            else:
+                self.widths = tuple(widths)
 
         if rank is not None:
+            if output == 'max':
+                raise ValueError("rank applies only to the single-channel narrow output (use output='both')")
             rank_arr = np.asarray(rank, dtype=np.float32)
             if rank_arr.shape != (bank.n_mask,) or not np.all(np.isfinite(rank_arr)) or rank_arr.min() <= 0:
                 raise ValueError(f"rank must hold a positive weight for each of the {bank.n_mask} masks")
