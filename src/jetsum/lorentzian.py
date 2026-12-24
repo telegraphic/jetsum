@@ -277,6 +277,7 @@ class LorentzianPlan:
         self._fk = [cp.fft.rfft(cp.asarray(k, dtype=cp.float32), n=self._n_fft) for k in self.kernels]
         self._plane_buf = cp.empty((bank.n_mask, self._plane_len), dtype=cp.float32)
         self._in_buf = cp.empty((bank.n_row, self._in_len), dtype=self.dtype)
+        self._count_buf = self._fk2 = None              # workspace for a validity mask, made on first use
 
     def _choose_chunk(self, chunk: int | None, budget: int) -> int:
         if chunk is not None:
@@ -311,6 +312,8 @@ class LorentzianPlan:
         arrays = [self._plane_buf, self._in_buf, self._inv_norms, self._inv_bank_norm, *self._fk]
         if self.rank is not None:
             arrays.append(self.rank)
+        if self._count_buf is not None:
+            arrays += [self._count_buf, *self._fk2]
         return self._esam.workspace_bytes + sum(a.nbytes for a in arrays)
 
     def destroy(self) -> None:
@@ -319,7 +322,7 @@ class LorentzianPlan:
             self._esam.destroy()
         self._esam = None
         self._plane_buf = self._in_buf = self._inv_norms = self._inv_bank_norm = self.rank = None
-        self._fk = None
+        self._fk = self._fk2 = self._count_buf = None
         self._destroyed = True
 
     def _check_alive(self) -> None:
@@ -345,11 +348,49 @@ class LorentzianPlan:
             self._in_buf[:, dst_lo:dst_lo + (src_hi - src_lo)] = x_2d[:, src_lo:src_hi]
         return self._in_buf
 
-    def execute(self, x: cp.ndarray) -> SearchResult | JointResult:
+    def _chunk_plane(self, x_2d: cp.ndarray, lo: int, out: cp.ndarray) -> None:
+        """Write the mask sums at shifts ``[lo, lo + plane_len)`` to ``out``; shifts outside the data give 0."""
+        self._esam(self._slice_input(x_2d, lo - self._pad_l), out=out)
+        if lo < 0:
+            out[:, :-lo] = 0
+        if lo + self._plane_len > self.n_shift:
+            out[:, self.n_shift - lo:] = 0
+
+    def _incomplete_chunks(self, valid: cp.ndarray) -> np.ndarray:
+        """Whether each chunk reads a sample that is not valid, or outside the data, shape (n_batch, n_chunk)."""
+        first = np.arange(0, self.n_shift, self.chunk) - self._halo - self._pad_l
+        stop = first + self._in_len
+        bad = cp.zeros((self.n_batch, self.n_shift + 1), dtype=cp.int32)
+        gaps = ~valid.all(axis=0)
+        cp.cumsum(gaps if self.has_batch else gaps[None], axis=1, out=bad[:, 1:])
+        inside = [cp.asarray(np.clip(a, 0, self.n_shift)) for a in (first, stop)]
+        return (first < 0) | (stop > self.n_shift) | (bad[:, inside[1]] > bad[:, inside[0]]).get()
+
+    @staticmethod
+    def _correction(fraction: cp.ndarray, min_valid: float) -> cp.ndarray:
+        """Factor from the S/N for the full noise to that for the given fraction of its variance."""
+        fraction = cp.minimum(fraction, 1.0)
+        # The FFT leaves an error of about 1e-6 in the fraction
+        enough = fraction >= min_valid - 1e-5
+        return cp.where(enough, 1 / cp.sqrt(cp.where(enough, fraction, 1.0)), 0.0).astype(cp.float32)
+
+    def execute(self, x: cp.ndarray, valid: cp.ndarray | None = None,
+                min_valid: float = 0.5) -> SearchResult | JointResult:
         """Evaluate the mask bank and Lorentzian filter bank on one block of data.
+
+        With binary masks, samples that are not finite are left out as if ``valid`` marked them. The
+        filters are applied by FFT, which would otherwise spread them over a whole chunk.
 
         Args:
             x (cp.ndarray): Input data of shape ``input_shape`` and dtype ``self.dtype``.
+            valid (cp.ndarray): Optional boolean array of shape ``input_shape``, for normalized
+                searches with binary masks: False marks samples to leave out, which must be zero in
+                ``x``. Each S/N is then divided by the noise of the valid samples alone before the best
+                mask and template are chosen, also at the edges of the data. This is exact for masks of
+                one sample per slice. For wider ones the template weights are taken as constant over
+                the width of the mask. Chunks with missing samples take about twice as long.
+            min_valid (float): Smallest fraction of the noise variance of a filter that must fall on
+                valid samples. Filters with less give 0.
 
         Returns:
             SearchResult or JointResult: For ``output='max'``, the best ``(mask, width_idx)``
@@ -365,6 +406,31 @@ class LorentzianPlan:
                              f"got {x.dtype} {x.shape}")
         if x.strides[-1] != x.itemsize and self.n_shift > 1:
             raise ValueError("the shift axis (last axis) must be contiguous: use cupy.ascontiguousarray")
+        can_correct = self.normalize and self.bank.is_binary
+        if valid is not None:
+            if not can_correct:
+                raise ValueError("valid needs a normalized search with binary masks")
+            if not isinstance(valid, cp.ndarray) or valid.shape != self.input_shape or valid.dtype != bool:
+                raise ValueError(f"valid must be a boolean CuPy array of shape {self.input_shape}")
+            if not 0 < min_valid <= 1:
+                raise ValueError("min_valid must be in (0, 1]")
+        if x.dtype.kind == 'f':
+            finite = cp.isfinite(x)
+            if not bool(finite.all()):
+                x = cp.where(finite, x, x.dtype.type(0))
+                if can_correct:
+                    valid = finite if valid is None else valid & finite
+        counts = None
+        if valid is not None:
+            incomplete = self._incomplete_chunks(valid)
+            if incomplete.any():
+                counts = cp.ascontiguousarray(valid, dtype=self.dtype)
+                n_cells = cp.asarray(self.bank.n_cells, dtype=cp.float32)[:, None]
+                if self._count_buf is None:
+                    self._count_buf = cp.empty_like(self._plane_buf)
+                    # Noise variance of each template, as a function of the channel it comes from
+                    self._fk2 = [cp.fft.rfft(cp.asarray(k.astype(np.float64)**2 / np.sum(k.astype(np.float64)**2),
+                                                        dtype=cp.float32), n=self._n_fft) for k in self.kernels]
 
         shape_2d = (self.n_batch, self.n_shift)
         wide_snr = cp.empty(shape_2d, dtype=cp.float32)
@@ -381,23 +447,24 @@ class LorentzianPlan:
 
         for b in range(self.n_batch):
             x_2d = x[:, b, :] if self.has_batch else x
-            for c in range(0, self.n_shift, self.chunk):
+            for i_chunk, c in enumerate(range(0, self.n_shift, self.chunk)):
                 c1 = min(c + self.chunk, self.n_shift)
                 w_here = c1 - c
                 lo = c - halo
-                hi = lo + self._plane_len
 
-                # 1. Dedoppler plane for [lo, hi) with exact full-gulp boundary semantics
-                in_slice = self._slice_input(x_2d, lo - self._pad_l)
-                self._esam(in_slice, out=self._plane_buf)
-                if lo < 0:
-                    self._plane_buf[:, :-lo] = 0
-                if hi > self.n_shift:
-                    self._plane_buf[:, self.n_shift - lo:] = 0
+                # 1. Dedoppler plane of the chunk and its halos, with exact full-gulp boundary semantics,
+                # and the fraction of the samples of each mask that are valid
+                self._chunk_plane(x_2d, lo, self._plane_buf)
+                correct = counts is not None and bool(incomplete[b, i_chunk])
+                if correct:
+                    self._chunk_plane(counts[:, b, :] if self.has_batch else counts, lo, self._count_buf)
+                    self._count_buf /= n_cells
 
                 # 2. Narrow (un-convolved single-channel) result for output='both'
                 if self.output == 'both':
                     raw_snr = self._plane_buf[:, halo:halo + w_here] * self._inv_bank_norm[:, None]
+                    if correct:
+                        raw_snr *= self._correction(self._count_buf[:, halo:halo + w_here], min_valid)
                     if self.rank is not None:
                         thr = cp.float32(self.rank_threshold)
                         key = cp.where(raw_snr > thr, raw_snr * self.rank[:, None], raw_snr - thr)
@@ -409,16 +476,21 @@ class LorentzianPlan:
 
                 # 3. Single forward FFT per chunk, reused across all Lorentzian widths
                 F = cp.fft.rfft(self._plane_buf, n=n_fft, axis=-1)
+                F_count = cp.fft.rfft(self._count_buf, n=n_fft, axis=-1) if correct else None
                 s_all = cp.empty((n_w, w_here), dtype=cp.float32)
                 m_all = cp.empty((n_w, w_here), dtype=cp.int32)
                 for wi, (fk_w, h_w) in enumerate(zip(self._fk, self._half)):
                     start = halo + h_w
                     conv = cp.fft.irfft(F * fk_w[None, :], n=n_fft, axis=-1)[:, start:start + w_here]
                     snr_w = conv * self._inv_norms[:, wi:wi + 1]
+                    if correct:
+                        # The valid noise variance is a convolution too, with the squared template
+                        fraction = cp.fft.irfft(F_count * self._fk2[wi][None, :], n=n_fft, axis=-1)
+                        snr_w *= self._correction(fraction[:, start:start + w_here], min_valid)
                     mw = cp.argmax(snr_w, axis=0).astype(cp.int32)
                     m_all[wi] = mw
                     s_all[wi] = cp.take_along_axis(snr_w, mw[None, :], axis=0)[0]
-                del F
+                del F, F_count
 
                 # 4. Select best width (narrowest within width_tol of max, or pure argmax)
                 if self.width_tol > 0.0 and n_w > 1:

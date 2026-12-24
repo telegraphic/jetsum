@@ -34,7 +34,8 @@ ways.
   cache.
 - The *shared* variant forms groups of rows whose distinct source windows fit into shared memory together. The block first copies
   each window there, and then computes all rows of the group from the copy. For binary masks it stores running totals, so that a
-  run of ones of any length costs one subtraction.
+  run of ones of any length costs one subtraction. A very strong sample would leave a rounding error in all totals after it, so
+  each block compares its samples with the noise around them, and falls back to plain sums where the error would matter.
 
 The planner times both for each step. On the GPU used for the benchmarks the shared variant usually wins for steps that read the
 input, and the direct variant for later ones.

@@ -16,6 +16,8 @@ kernel contains only the code its step needs:
     SHARED      stage the source rows of each group of products through shared memory
     PREFIX      with SHARED, RAW and BINARY: stage running totals, so that a boxcar of any
                 width is the difference of two values
+    GUARD       with PREFIX: check every block for samples so strong that the totals after them would
+                lose precision, and sum such blocks sample by sample
     REDUCE      keep only the maximum over products (and boxcar widths) at each shift
     N_WIDTH     with REDUCE: number of boxcar widths 1, 2, 4, ... 2^(N_WIDTH-1)
     SCALE       multiply each product by its own scale factor
@@ -77,7 +79,7 @@ struct Groups {
 #ifndef SHARED
 // Values of product p at positions i[0 .. UNROLL) of its row, read from global memory
 __device__ __forceinline__ void product(const in_t* __restrict__ src, const float* smem, const Terms& T,
-                                        const int p, const int* i, const int i0, float* acc)
+                                        const int p, const int* i, const int i0, float* acc, const bool rough)
 {
 #if N_TERM > 0
     const int nt = N_TERM;
@@ -126,12 +128,13 @@ __device__ __forceinline__ void product(const in_t* __restrict__ src, const floa
 }
 #define GROUP_PARAMS
 #define SMEM_DECL float* smem = 0;
+#define ROUGH false
 
 #else   // SHARED
 
 // Copy the source windows of group g to shared memory
-__device__ __forceinline__ void stage(const in_t* __restrict__ src, const Terms& T, const Groups& G,
-                                      const int g, const int i0, float* s)
+__device__ __forceinline__ void load(const in_t* __restrict__ src, const Terms& T, const Groups& G,
+                                     const int g, const int i0, float* s)
 {
     const int v0 = G.win[g], v1 = G.win[g + 1];
     for (int v = v0; v < v1; v++) {
@@ -149,24 +152,59 @@ __device__ __forceinline__ void stage(const in_t* __restrict__ src, const Terms&
   #endif
     }
     __syncthreads();
+}
+
+// Load the windows of group g and, with PREFIX, turn them into running totals. With ``rough``, that is
+// left out (and *rough set to 1) if the totals would lose precision. Null: they are known to be exact.
+__device__ __forceinline__ void stage(const in_t* __restrict__ src, const Terms& T, const Groups& G,
+                                      const int g, const int i0, float* s, int* rough)
+{
+    load(src, T, G, g, i0, s);
   #ifdef PREFIX
+    if (rough) {
+        if (threadIdx.x == 0) *rough = 0;
+        __syncthreads();
+    }
     // sv[k] <- sum of the samples before k. The total covers one window only, so its rounding
     // error stays near one float32 ulp of a few hundred samples.
-    for (int v = v0 + threadIdx.x; v < v1; v += NTHREAD) {
+    for (int v = G.win[g] + threadIdx.x; v < G.win[g + 1]; v += NTHREAD) {
         const int n = BLOCK + G.w_extra[v];
         float* sv = s + G.w_pos[v];
-        float total = 0.0f;
-        for (int k = 0; k < n; k++) { const float x = sv[k]; sv[k] = total; total += x; }
+        if (!rough) {
+            float total = 0.0f;
+            for (int k = 0; k < n; k++) { const float x = sv[k]; sv[k] = total; total += x; }
+            continue;
+        }
+        // A strong sample (RFI) leaves a rounding error in all totals after it, which is a fixed
+        // fraction of its own size. Compare the sum of |x| with the noise, measured as the mean step
+        // between neighbours in the quietest run of 16 samples. Runs without any noise are blanked.
+        float total = 0.0f, size = 0.0f, step = 0.0f, quiet = 3.402823466e38f, last = sv[0];
+        for (int k = 0; k < n; k++) {
+            const float x = sv[k];
+            sv[k] = total;
+            total += x;
+            size += fabsf(x);
+            step += fabsf(x - last);
+            last = x;
+            if ((k & 15) == 15) {
+                if (step > 0.0f) quiet = fminf(quiet, step);
+                step = 0.0f;
+            }
+        }
+        // The error in S/N stays below about 0.01. NaN and infinity fail the test too
+        if (!(size <= 1e5f / 16 * quiet)) *rough = 1;
     }
     __syncthreads();
+    if (rough && *rough) load(src, T, G, g, i0, s);
   #endif
 }
 
 // Values of product p at positions i[0 .. UNROLL) of its row, from the staged windows.
 // T.id holds shared-memory positions. With PREFIX it packs two of them, the start (low 16
-// bits) and the end (high 16 bits) of the boxcar, so each term needs one table read.
+// bits) and the end (high 16 bits) of the boxcar, so each term needs one table read. ``rough``
+// says that the windows hold samples after all.
 __device__ __forceinline__ void product(const in_t* __restrict__ src, const float* smem, const Terms& T,
-                                        const int p, const int* i, const int i0, float* acc)
+                                        const int p, const int* i, const int i0, float* acc, const bool rough)
 {
   #if N_TERM > 0
     const int nt = N_TERM;
@@ -185,6 +223,14 @@ __device__ __forceinline__ void product(const in_t* __restrict__ src, const floa
   #ifdef PREFIX
         const float* a = smem + (pos & 0xffff) - i0;
         const float* b = smem + ((unsigned int)pos >> 16) - i0;
+        if (rough) {
+            const int n = (int)(b - a);
+            for (int k = 0; k < n; k++) {
+                #pragma unroll
+                FOR_U acc[u] += a[i[u] + k];
+            }
+            continue;
+        }
         #pragma unroll
         FOR_U acc[u] += b[i[u]] - a[i[u]];
   #else
@@ -216,7 +262,14 @@ __device__ __forceinline__ void product(const in_t* __restrict__ src, const floa
 #else
 #define SMEM_ALL SMEM
 #endif
-#define SMEM_DECL __shared__ float smem[SMEM_ALL]; \
+#ifdef GUARD
+#define ROUGH_DECL __shared__ int rough_flag; int* rough = &rough_flag;
+#define ROUGH (*rough != 0)
+#else
+#define ROUGH_DECL int* rough = 0;
+#define ROUGH false
+#endif
+#define SMEM_DECL __shared__ float smem[SMEM_ALL]; ROUGH_DECL \
                   const Groups G = {g_prod, g_win, w_id, w_off, w_extra, w_avail, w_pos};
 #endif
 
@@ -240,10 +293,11 @@ void esam_gather(const in_t* __restrict__ src, float* __restrict__ dst,
     for (int g = blockIdx.y; g < n_group; g += gridDim.y) {
 #ifdef SHARED
         const int p0 = G.prod[g], p1 = G.prod[g + 1];
-        stage(src, T, G, g, i0, smem);
+        stage(src, T, G, g, i0, smem, rough);
 #else
         const int p0 = g * P_TILE, p1 = min(p0 + P_TILE, n_prod);
 #endif
+        const bool by_sample = ROUGH;
         for (int p = p0; p < p1; p++) {
             const int n = len[p];                  // rows have different lengths
             if (i0 + (int)threadIdx.x >= n) continue;
@@ -252,7 +306,7 @@ void esam_gather(const in_t* __restrict__ src, float* __restrict__ dst,
             // Positions past the end of the row are read at its last sample and not written
             #pragma unroll
             FOR_U i[u] = min(i0 + (int)threadIdx.x + u * NTHREAD, n - 1);
-            product(src, smem, T, p, i, i0, v);
+            product(src, smem, T, p, i, i0, v, by_sample);
             float* __restrict__ row = dst + dst_pos[p];
 #ifdef SCALE
             const float f = scale[p];
@@ -335,13 +389,14 @@ void esam_search(const in_t* __restrict__ src, float* __restrict__ out_max, int*
 #endif
 #ifdef SHARED
     const int p0 = G.prod[g], p1 = G.prod[g + 1];
-    stage(src, T, G, g, i0, smem);
+    stage(src, T, G, g, i0, smem, rough);
   #ifdef VALID
-    stage(src_valid, T, G, g, i0, smem_valid);
+    stage(src_valid, T, G, g, i0, smem_valid, 0);          // counts are small integers: always exact
   #endif
 #else
     const int p0 = g * P_TILE, p1 = min(p0 + P_TILE, n_prod);
 #endif
+    const bool by_sample = ROUGH;
 #if N_WIDTH > 1
     // Running sums of width 1, 2, 4, ... by doubling: S_2w[i] = S_w[i] + S_w[i + w]
     __shared__ float s[2][BLOCK + (1 << (N_WIDTH - 1))];
@@ -360,11 +415,11 @@ void esam_search(const in_t* __restrict__ src, float* __restrict__ out_max, int*
         for (int k = threadIdx.x; k < n; k += BLOCK) {
             #pragma unroll
             FOR_U i[u] = min(i0 + k + u * NTHREAD, last);
-            product(src, smem, T, p, i, i0, v);
+            product(src, smem, T, p, i, i0, v, by_sample);
             #pragma unroll
             FOR_U if (k + u * NTHREAD < n) s[0][k + u * NTHREAD] = v[u];
   #ifdef VALID
-            product(src_valid, smem_valid, T, p, i, i0, n_valid);
+            product(src_valid, smem_valid, T, p, i, i0, n_valid, false);
             #pragma unroll
             FOR_U if (k + u * NTHREAD < n) c[0][k + u * NTHREAD] = n_valid[u];
   #endif
@@ -397,10 +452,10 @@ void esam_search(const in_t* __restrict__ src, float* __restrict__ out_max, int*
 #else
         #pragma unroll
         FOR_U i[u] = min(i0 + (int)threadIdx.x + u * NTHREAD, last);
-        product(src, smem, T, p, i, i0, v);
+        product(src, smem, T, p, i, i0, v, by_sample);
         const float f = scale[p];
   #ifdef VALID
-        product(src_valid, smem_valid, T, p, i, i0, n_valid);
+        product(src_valid, smem_valid, T, p, i, i0, n_valid, false);
   #endif
         #pragma unroll
         FOR_U {

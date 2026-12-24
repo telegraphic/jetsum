@@ -182,10 +182,12 @@ class EsamPlan:
         from .kernels.gather import DEFAULT_TUNINGS, PATIENT_TUNINGS, Tuning
         known = None if self._fixed else wisdom.recall(self._wisdom_key)
         if known is not None and not (self.flags == 'patient' and known['flags'] == 'measure'):
-            self.steps = list(known['steps'])
-            self.tunings = {e: Tuning(**t) for e, t in zip(self._pairs(), known['tunings'])}
-            self.planned_by = 'wisdom'
-            return
+            steps = list(known['steps'])
+            tunings = {e: Tuning(**t) for e, t in zip(zip(steps[:-1], steps[1:]), known['tunings'])}
+            # Wisdom from another version may need more shared memory than there is now
+            if all(self._can_run(*e, t) for e, t in tunings.items()):
+                self.steps, self.tunings, self.planned_by = steps, tunings, 'wisdom'
+                return
         options = (self._fixed,) if self._fixed else DEFAULT_TUNINGS
         cost = {(*e, t): self._estimate(*e, t) for e in self._edges()
                 for t in {*options, DEFAULT_TUNINGS[0]} if self._can_run(*e, t)}
@@ -250,10 +252,7 @@ class EsamPlan:
             klen, prefix = None, False
             if src == RAW and not self.kernels.unit:
                 klen = np.append(self.bank.kernel_len, 1)[kid]
-                # Running prefix sums in float32 lose precision after a strong spike (e.g. RFI),
-                # so use them only for bounded integer inputs.
-                prefix = (self.dtype not in ('float32', 'float16')
-                          and self.kernels.binary and float(klen[ids != EMPTY].mean()) > 2)
+                prefix = self.kernels.binary and float(klen[ids != EMPTY].mean()) > 2
             elif src != RAW:
                 offs = np.where(ids != EMPTY, offs - self._level_ranges(src)[0][ids], 0)
             made = None if ids.size > 20_000_000 else make_groups(ids, offs, klen, tuning.block, tail, budget, prefix)
@@ -613,9 +612,8 @@ class EsamPlan:
         starts = [min(i, self.n_out - self.tile) for i in range(0, self.n_out, self.tile)]
         missing = np.zeros(len(starts), bool) if valid is None else self._incomplete_tiles(valid, starts)
         counts = valid.astype(self.dtype, order='C') if missing.any() else None
-        if counts is not None and len(self.steps) == 2 and (
-                counts.strides[0] != x.strides[0] or (x.ndim == 3 and counts.strides[1] != x.strides[1])):
-            x = cp.ascontiguousarray(x)
+        if counts is not None and len(self.steps) == 2 and not _same_layout(counts, x):
+            x = cp.ascontiguousarray(x)                 # one kernel reads both with the same strides
         for b0 in range(0, self.n_batch, self.batch_chunk):
             nb = min(self.batch_chunk, self.n_batch - b0)
             for o0, incomplete in zip(starts, missing):
@@ -763,7 +761,7 @@ class EsamPlan:
             counts = None
             if valid is not None:
                 mask, pool, n_full, min_valid = valid
-                if raw and (mask.strides[0] != x.strides[0] or (x.ndim == 3 and mask.strides[1] != x.strides[1])):
+                if raw and not _same_layout(mask, x):
                     raise ValueError("a plan of a single step needs C-contiguous data when valid is given")
                 source = (mask[:, b0:] if x.ndim == 3 else mask) if raw else pool
                 counts = source, n_full, min_valid
@@ -803,6 +801,11 @@ class EsamPlan:
 def _name(level: int, tree: EsamTree) -> str:
     """Name of a level in descriptions and profiler ranges."""
     return 'input' if level == RAW else 'output' if level == tree.out_level else f'level {level}'
+
+
+def _same_layout(a: cp.ndarray, b: cp.ndarray) -> bool:
+    """Whether two arrays of equal shape and dtype have the same strides. Those of axes of length 1 do not matter."""
+    return all(n == 1 or sa == sb for n, sa, sb in zip(a.shape, a.strides, b.strides))
 
 
 def _fastest(run, budget: float = 0.06, n_max: int = 12) -> float:

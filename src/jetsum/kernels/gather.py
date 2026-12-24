@@ -194,6 +194,8 @@ def _options(tables: StepTables, kernels: KernelTable | None, dtype: str, tuning
         opts += ['-DSHARED', f'-DSMEM={tables.groups.smem}']
         if tables.groups.prefix:
             opts.append('-DPREFIX')
+            if dtype not in ('uint8', 'int8'):     # totals of 8-bit samples over one window are exact
+                opts.append('-DGUARD')
     return tuple(opts)
 
 

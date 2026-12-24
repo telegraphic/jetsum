@@ -229,3 +229,41 @@ def test_valid_mask_with_strided_input_single_step(rng):
     got = plan(cp.asarray(x).transpose(1, 0, 2), valid=cp.asarray(valid).transpose(1, 0, 2))
     for a, b in zip(got, ref):
         cp.testing.assert_array_equal(a, b)
+
+
+@pytest.mark.parametrize('dtype', ['float32', 'uint16'])
+def test_running_totals_next_to_saturated_samples(rng, dtype):
+    """Running totals are used for all inputs, and give way to plain sums where strong samples would spoil them."""
+    bank = MaskBank.from_tracks(np.zeros((4, 16), int), np.array([1, 4, 8, 16])[:, None])
+    x = rng.normal(20, 1, (16, 4096)).round().astype(dtype)
+    x[:, 600:1000] = 65535 if dtype == 'uint16' else 1e8
+    plan = plan_masks(bank, 4096, dtype=dtype, steps=[-1, 0, 5], tuning={'variant': 'shared', 'block': 512})
+    assert plan._prepared[0][2].groups.prefix
+    got, expected = plan(cp.asarray(x)).get(), brute_force(bank, x)
+    quiet = np.r_[0:580, 1000:4096]
+    np.testing.assert_allclose(got[:, quiet], expected[:, quiet], atol=0.01)
+
+
+@pytest.mark.parametrize('bad', [np.nan, np.inf])
+def test_sample_that_is_not_finite_stays_local(rng, bad):
+    bank = MaskBank.from_tracks(np.zeros((4, 16), int), np.array([1, 4, 8, 16])[:, None])
+    x = rng.normal(size=(16, 2048)).astype('f4')
+    expected = brute_force(bank, x)
+    x[3, 700] = bad
+    got = plan_masks(bank, 2048, steps=[-1, 0, 5], tuning={'variant': 'shared', 'block': 512})(cp.asarray(x)).get()
+    clean = np.r_[0:685, 701:2048]
+    np.testing.assert_allclose(got[:, clean], expected[:, clean], atol=1e-3)
+
+
+def test_valid_mask_with_one_strided_beam(rng):
+    """A beam axis of length 1 may have any stride."""
+    bank = random_bank(rng, binary=True)
+    x = rng.normal(size=(1, bank.n_row, 600)).astype('f4')
+    valid = np.ones_like(x, dtype=bool)
+    valid[:, 2:5, 100:130] = False
+    x *= valid
+    plan = plan_masks(bank, 600, 1, output='max', steps=[-1, plan_masks(bank, 600, steps=[-1, _out(bank)]).tree.out_level])
+    got = plan(cp.asarray(x).transpose(1, 0, 2), valid=cp.asarray(valid).transpose(1, 0, 2))
+    ref = plan(cp.asarray(x.transpose(1, 0, 2).copy()), valid=cp.asarray(valid.transpose(1, 0, 2).copy()))
+    for a, b in zip(got, ref):
+        cp.testing.assert_array_equal(a, b)

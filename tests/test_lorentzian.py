@@ -208,3 +208,70 @@ def test_lorentzian_plan_high_drift_noise_floor(rng):
     max_snr = float(res.snr[2048:-2048].max())
     # Pure white noise over ~12k channels x ~500 trials x 3 widths: max S/N should be ~4-7, NOT inflated to >15
     assert 3.0 < max_snr < 8.5
+
+
+# ---------------------------------------------------------------- blanked and bad samples
+def _exact_snr(search, plan, x, valid, mask, width, chan):
+    """S/N and valid fraction of the noise variance of one filter, summed sample by sample."""
+    start, length = search.bank.to_tracks()
+    kernel = plan.kernels[width].astype(np.float64)
+    total = var = full = 0.0
+    for t in range(x.shape[0]):
+        weights = np.convolve(np.ones(length[mask, t]), kernel)
+        f = chan + start[mask, t] - kernel.size // 2 + np.arange(weights.size)
+        full += np.sum(weights**2)
+        inside = (f >= 0) & (f < x.shape[1])
+        f, weights = f[inside], weights[inside] * valid[t, f[inside]]
+        total += np.sum(weights * x[t, f])
+        var += np.sum(weights**2)
+    return total / np.sqrt(var), var / full
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize('smearing, tol', [(False, 1e-4), ('boxcar', 5e-3), ('exact', 0.03)])
+def test_valid_mask_restores_snr(rng, smearing, tol):
+    """Blanked samples do not lower the S/N, in every beam and across chunks."""
+    n = 3000
+    search = NarrowbandSearch(NarrowbandConfig(max_drift=1.0, plan='stepped', smearing=smearing, **VOYAGER))
+    chan = np.arange(n)
+    x = (rng.normal(size=(16, 2, n)) + 1.5 * (np.abs(chan - 1000) < 15) + 1.5 * (np.abs(chan - 2020) < 15)).astype('f4')
+    valid = np.ones(x.shape, dtype=bool)
+    valid[:7, 0, 900:1100] = False                  # some integrations of one signal
+    valid[:, 0, 2000:2010] = False                  # some channels of the other
+    x *= valid
+    plan = search.lorentzian_plan(n, 2, widths=(1, 3, 20), width_tol=0.0, chunk=700)
+    out = plan(cp.asarray(x), valid=cp.asarray(valid))
+    for b, c in [(0, 990), (0, 1000), (0, 1012), (0, 2015), (0, 2025), (1, 1000), (1, 2020)]:
+        exact, fraction = _exact_snr(search, plan, x[:, b], valid[:, b], int(out.wide.mask[b, c]), int(out.wide.width[b, c]), c)
+        assert fraction > 0.5
+        assert float(out.wide.snr[b, c]) == pytest.approx(exact, rel=tol)
+    # Nothing to correct: the same result as without the mask, except near the edges of the data
+    ref = plan(cp.asarray(x[:, ::-1].copy()))
+    all_valid = plan(cp.asarray(x[:, ::-1].copy()), valid=cp.ones(x.shape, dtype=bool))
+    cp.testing.assert_allclose(all_valid.wide.snr[:, 700:2300], ref.wide.snr[:, 700:2300], atol=1e-4)
+
+
+@pytest.mark.gpu
+def test_filters_with_few_valid_samples_give_zero():
+    search = NarrowbandSearch(NarrowbandConfig(max_drift=0.0, smearing=False, **VOYAGER))
+    x, valid = np.ones((16, 1, 1000), dtype='f4'), np.ones((16, 1, 1000), dtype=bool)
+    valid[:9, 0, 200:800] = False
+    x *= valid
+    plan = search.lorentzian_plan(1000, widths=(1, 3))
+    assert float(plan(cp.asarray(x), valid=cp.asarray(valid)).wide.snr[0, 500]) == 0
+    assert float(plan(cp.asarray(x), valid=cp.asarray(valid), min_valid=0.4).wide.snr[0, 500]) > 0
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize('bad', [np.nan, np.inf])
+def test_bad_samples_do_not_spread(rng, bad):
+    """The FFT must not spread a sample that is not finite over a chunk."""
+    search = NarrowbandSearch(NarrowbandConfig(max_drift=1.0, plan='stepped', **VOYAGER))
+    x = rng.normal(size=(16, 1, 4000)).astype('f4')
+    plan = search.lorentzian_plan(4000, widths=(1, 8))
+    ref = plan(cp.asarray(x))
+    x[3, 0, 1000] = bad
+    got = plan(cp.asarray(x))
+    for a, b in ((got.narrow, ref.narrow), (got.wide, ref.wide)):
+        assert bool(cp.isfinite(a.snr).all())
+        cp.testing.assert_allclose(a.snr[:, 2500:3500], b.snr[:, 2500:3500], atol=1e-4)

@@ -12,6 +12,16 @@ Notable changes to `jetsum` are recorded here, newest first. Versions follow [se
   full plane is never materialized, reuses a single forward `rfft` per chunk across all widths, supports `output='both'` (`JointResult(narrow, wide)`)
   and narrowest-template selection (`width_tol`), and normalizes every `(mask, template)` by `filter_norms(bank, kernels)` to account exactly for the
   channel correlation introduced by drift smearing.
+- `LorentzianPlan.execute` accepts `valid` and `min_valid`, like `EsamPlan.execute`, so that blanked samples and the edges of the data do not lower the
+  S/N. Chunks with missing samples take about twice as long. Samples that are not finite are left out, instead of spreading over a whole chunk.
+
+### Fixed
+
+- Running totals in the shared kernel variant lost weak signals next to very strong samples, such as RFI: the error in S/N was 0.08 beside samples of
+  10^6 times the noise, and 1 at 10^7. Each block now checks its samples, and sums them one by one if the totals would be too coarse. Without such samples,
+  searches of float32 data take up to 25 % longer than in version 0.5.0 (2^20 channels, NVIDIA RTX A4500). This also applies to 16-bit data.
+- `EsamPlan.execute` with `valid` works on strided data in plans of a single step, also with a single beam.
+- Wisdom whose steps no longer fit in shared memory is ignored.
 
 ## 0.5.0 (2026-12-24)
 
