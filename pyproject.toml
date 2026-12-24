@@ -3,7 +3,7 @@ name = "jetsum"
 version = "0.5.0"
 description = "GPU Efficient Summation of Arbitrary Masks (ESAM) for CuPy, with an FFTW-style planner"
 readme = "README.md"
-authors = [{ name = "ESAM contributors" }]
+authors = [{ name = "jetsum contributors" }]
 requires-python = ">=3.11"
 keywords = ["esam", "dedispersion", "dedoppler", "frb", "seti", "gpu", "cupy"]
 classifiers = [
