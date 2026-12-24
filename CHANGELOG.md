@@ -2,6 +2,17 @@
 
 Notable changes to `jetsum` are recorded here, newest first. Versions follow [semantic versioning](https://semver.org).
 
+## Unreleased
+
+### Added
+
+- **Lorentzian matched-filter bank (`jetsum.lorentzian`)**: added `LorentzianPlan`, `plan_lorentzian`, and `NarrowbandSearch.lorentzian_plan` to search
+  spectrally broadened drifting signals with a bank of unit-L2 Lorentzian templates (`lorentzian_kernel`, `lorentzian_bank`, `effective_width`,
+  `DEFAULT_LORENTZIAN_WIDTHS = (1, 3, 8, 20, 50, 120)`). Runs `EsamPlan(output='plane', mode='valid')` in frequency chunks with overlap halos so the
+  full plane is never materialized, reuses a single forward `rfft` per chunk across all widths, supports `output='both'` (`JointResult(narrow, wide)`)
+  and narrowest-template selection (`width_tol`), and normalizes every `(mask, template)` by `filter_norms(bank, kernels)` to account exactly for the
+  channel correlation introduced by drift smearing.
+
 ## 0.5.0 (2026-12-24)
 
 This version has breaking changes: `jetsum` no longer contains code for hyperseti. hyperseti can use `jetsum`, not the other way round.

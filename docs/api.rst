@@ -21,11 +21,24 @@ Plans
 .. autoclass:: jetsum.EsamPlan
    :members:
 
+.. autofunction:: jetsum.plan_lorentzian
+
+.. autoclass:: jetsum.LorentzianPlan
+   :members:
+
 .. autoclass:: jetsum.SearchResult
 
 .. autoclass:: jetsum.JointResult
 
 .. autofunction:: jetsum.plan.boxcar_norms
+
+.. autofunction:: jetsum.filter_norms
+
+.. autofunction:: jetsum.lorentzian_kernel
+
+.. autofunction:: jetsum.lorentzian_bank
+
+.. autofunction:: jetsum.effective_width
 
 .. autofunction:: jetsum.kurtosis_at
 
