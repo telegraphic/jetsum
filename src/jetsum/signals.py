@@ -263,7 +263,10 @@ def greedy_prune_ordered(signals: Sweeps, bank: MaskBank, threshold: float, max_
     """
     if not 0 < threshold <= 1:
         raise ValueError("threshold must be in (0, 1]")
-    n, shifts = len(signals), np.arange(-max_shift, max_shift + 1)
+    n = len(signals)
+    if n == 0:
+        return np.empty(0, dtype=int)
+    shifts = np.arange(-max_shift, max_shift + 1)
     _, widths = bank.to_tracks()
     norm = np.sqrt(widths.sum(axis=1))
     power = signals.power_before(slice(None), bank.starts + widths) - signals.power_before(slice(None), bank.starts)

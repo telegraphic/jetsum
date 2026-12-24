@@ -266,8 +266,10 @@ def search(src: cp.ndarray, part_max: cp.ndarray, part_arg: cp.ndarray, out_max:
     if out_narrow is not None:
         by_value = (None, np.float32(0)) if rank_args else ()
         results = [(0, *out_narrow, rank_args), (n_part, out_max, out_arg, by_value)]
+    red_block = min(tuning.block, 1024)
+    red_nx = -(-width // red_block)
     for start, best, arg, args in results:
         module.get_function('esam_reduce')(
-            (nx, 1, n_batch), (tuning.block, 1, 1),
+            (red_nx, 1, n_batch), (red_block, 1, 1),
             (part_max[start:], part_arg[start:], best, arg, np.int32(n_group), np.int32(n_batch), np.int32(width),
              np.int64(out_batch), *args))

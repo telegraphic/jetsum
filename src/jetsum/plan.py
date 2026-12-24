@@ -155,7 +155,7 @@ class EsamPlan:
         out = self.tree.out_level
         if steps is not None:
             steps = [out if s == 'out' else int(s) for s in steps]
-            if steps[0] != RAW or steps[-1] != out or sorted(set(steps)) != steps:
+            if not steps or steps[0] != RAW or steps[-1] != out or sorted(set(steps)) != steps:
                 raise ValueError(f"steps must increase from {RAW} (input) to {out} (output)")
             self.steps, self.planned_by = steps, 'user'
             for e in self._pairs():
@@ -426,17 +426,22 @@ class EsamPlan:
 
     def _allocate(self, tile: int | None) -> None:
         """Choose the tile width and the number of batch elements per pass, and allocate the workspace."""
+        from .kernels.gather import MAX_GRID_YZ
         limit = self._max_workspace or int(min(0.5 * _free_memory(), 8 * 2**30))
 
         def fits(width: int, n_batch: int, limit: int = limit) -> bool:
-            return (self._tile_bytes(width, n_batch) <= limit
-                    and max(self._layout(lv, width).size for lv in range(self.tree.depth + 1)) < 2**31)
+            inter = (self._layout(lv, width).size for lv in self.steps if 0 <= lv < self.tree.out_level)
+            return self._tile_bytes(width, n_batch) <= limit and max(inter, default=0) < 2**31
 
         if tile is not None:
-            widths = [min(int(tile), self.n_out)]
+            tile = int(tile)
+            if tile < 1:
+                raise ValueError("tile must be at least 1")
+            widths = [min(tile, self.n_out)]
         else:
             widths = [self.n_out] + [w for w in (2**k for k in range(30, 0, -1)) if MIN_TILE <= w < self.n_out]
-        batches = sorted({self.n_batch, *(b for b in (1, 4, 16, 64) if b < self.n_batch)}, reverse=True)
+        max_batch = min(self.n_batch, MAX_GRID_YZ)
+        batches = sorted({max_batch, *(b for b in (1, 4, 16, 64) if b < max_batch)}, reverse=True)
         options = [(w, b) for w in widths for b in batches if fits(w, b)]
         if not options:
             need = self._tile_bytes(widths[-1], 1)
@@ -595,13 +600,20 @@ class EsamPlan:
                              f"got {x.dtype} {x.shape}")
         if x.strides[-1] != x.itemsize and self.n_shift > 1:
             raise ValueError("the shift axis (last axis) must be contiguous: use cupy.ascontiguousarray")
+        if not 0 < min_valid <= 1:
+            raise ValueError("min_valid must be in (0, 1]")
+        can_correct = self.output != 'plane' and self.bank.is_binary and self.normalize
         if valid is not None:
-            if self.output == 'plane' or not self.bank.is_binary or not self.normalize:
+            if not can_correct:
                 raise ValueError("valid needs a normalized search (output='max' or 'both') with binary masks")
             if not isinstance(valid, cp.ndarray) or valid.shape != self.input_shape or valid.dtype != bool:
                 raise ValueError(f"valid must be a boolean CuPy array of shape {self.input_shape}")
-            if not 0 < min_valid <= 1:
-                raise ValueError("min_valid must be in (0, 1]")
+        if x.dtype.kind == 'f':
+            finite = cp.isfinite(x)
+            if not bool(finite.all()):
+                x = cp.where(finite, x, x.dtype.type(0))
+                if can_correct:
+                    valid = finite if valid is None else valid & finite
         if out is None:
             out = self._empty_output()
         elif self.output != 'plane' or out.shape != self.output_shape or out.dtype != np.float32 \
@@ -656,6 +668,8 @@ class EsamPlan:
         self._check_alive()
         if x.shape != self.input_shape:
             raise ValueError(f"the plan is for data of shape {self.input_shape}, got {x.shape}")
+        if x.strides[-1] != x.itemsize and self.n_shift > 1:
+            raise ValueError("the shift axis (last axis) must be contiguous: use cupy.ascontiguousarray")
         offsets = dict(shift_offset=shift_offset, row_offset=row_offset)
         if self.output != 'plane':
             if result is None:

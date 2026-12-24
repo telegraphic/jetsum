@@ -214,6 +214,8 @@ class LorentzianPlan:
             for i, k in enumerate(self.kernels):
                 if k.ndim != 1 or k.size == 0 or k.size % 2 == 0 or not np.all(np.isfinite(k)):
                     raise ValueError(f"kernel {i} must be a non-empty odd-length finite 1-D array")
+                if not float(np.sum(k.astype(np.float64) ** 2)) > 0.0:
+                    raise ValueError(f"kernel {i} must have a positive L2 norm")
             if widths is None:
                 self.widths = tuple(range(1, len(self.kernels) + 1))
             elif len(widths) != len(self.kernels):
@@ -370,8 +372,9 @@ class LorentzianPlan:
     def _correction(fraction: cp.ndarray, min_valid: float) -> cp.ndarray:
         """Factor from the S/N for the full noise to that for the given fraction of its variance."""
         fraction = cp.minimum(fraction, 1.0)
-        # The FFT leaves an error of about 1e-6 in the fraction
-        enough = fraction >= min_valid - 1e-5
+        # The FFT leaves an error of about 1e-6 in the fraction; require fraction > 0 so min_valid <= 1e-5
+        # never divides by zero or sqrt of a negative rounding residual
+        enough = (fraction > 0) & (fraction >= min_valid - 1e-5)
         return cp.where(enough, 1 / cp.sqrt(cp.where(enough, fraction, 1.0)), 0.0).astype(cp.float32)
 
     def execute(self, x: cp.ndarray, valid: cp.ndarray | None = None,
@@ -406,14 +409,14 @@ class LorentzianPlan:
                              f"got {x.dtype} {x.shape}")
         if x.strides[-1] != x.itemsize and self.n_shift > 1:
             raise ValueError("the shift axis (last axis) must be contiguous: use cupy.ascontiguousarray")
+        if not 0 < min_valid <= 1:
+            raise ValueError("min_valid must be in (0, 1]")
         can_correct = self.normalize and self.bank.is_binary
         if valid is not None:
             if not can_correct:
                 raise ValueError("valid needs a normalized search with binary masks")
             if not isinstance(valid, cp.ndarray) or valid.shape != self.input_shape or valid.dtype != bool:
                 raise ValueError(f"valid must be a boolean CuPy array of shape {self.input_shape}")
-            if not 0 < min_valid <= 1:
-                raise ValueError("min_valid must be in (0, 1]")
         if x.dtype.kind == 'f':
             finite = cp.isfinite(x)
             if not bool(finite.all()):

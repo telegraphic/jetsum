@@ -121,8 +121,13 @@ class NarrowbandConfig(ConfigMixin):
             raise ValueError("step must be positive, max_accel non-negative and n_boxcar at least 1")
         if self.threshold is not None and self.smearing is not True:
             raise ValueError("threshold needs smearing=True: S/N recovery is computed for swept tones")
-        if self.pulse_period is not None and not 0 < self.pulse_duty <= 1:
-            raise ValueError("pulse_duty must be in (0, 1]")
+        if self.pulse_period is not None:
+            if self.pulse_period <= 0 or not np.isfinite(self.pulse_period):
+                raise ValueError("pulse_period must be positive")
+            if not 0 < self.pulse_duty <= 1:
+                raise ValueError("pulse_duty must be in (0, 1]")
+        if self.pulse_phases is not None and self.pulse_phases < 1:
+            raise ValueError("pulse_phases must be at least 1")
 
     @property
     def span(self) -> float:
