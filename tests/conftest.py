@@ -9,7 +9,6 @@ import pytest
 from jetsum.gpu import HAS_CUPY, cp
 
 ROOT = Path(__file__).resolve().parents[1]
-collect_ignore = ['test_esamp.py']      # placeholder of the upstream repository; its import cannot work
 
 
 def _gpu_available() -> bool:
@@ -32,7 +31,7 @@ def pytest_collection_modifyitems(items):
 def _load(name: str):
     """Import a module of the upstream reference implementation, which is not a package."""
     pytest.importorskip('matplotlib')
-    spec = importlib.util.spec_from_file_location(f'upstream_{name}', ROOT / 'esam' / f'{name}.py')
+    spec = importlib.util.spec_from_file_location(f'upstream_{name}', ROOT / 'archived' / 'esam' / f'{name}.py')
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)

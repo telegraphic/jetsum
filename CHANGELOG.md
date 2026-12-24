@@ -14,6 +14,12 @@ Notable changes to `jetsum` are recorded here, newest first. Versions follow [se
   channel correlation introduced by drift smearing.
 - `LorentzianPlan.execute` accepts `valid` and `min_valid`, like `EsamPlan.execute`, so that blanked samples and the edges of the data do not lower the
   S/N. Chunks with missing samples take about twice as long. Samples that are not finite are left out, instead of spreading over a whole chunk.
+- GitHub Actions workflow (`publish.yml`) that uploads a version to PyPI when its GitHub release is published.
+
+### Changed
+
+- The repository is now [telegraphic/jetsum](https://github.com/telegraphic/jetsum), and the project links point there.
+- The original ESAM code by its authors (`esam/`, `FDMT_tests/` and two files of `tests/`) moved to `archived/`.
 
 ### Fixed
 

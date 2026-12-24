@@ -78,6 +78,6 @@ The benchmarks page of the documentation gives the details and explains how to r
 | `docs/` | documentation, written as executed notebooks (`pixi run -e docs docs`) |
 | `CHANGELOG.md` | changes in each version |
 | `tests/` | tests, including a comparison with the original Python implementation |
-| `esam/`, `FDMT_tests/` | the original reference implementation of ESAM by its authors |
+| `archived/` | the original reference implementation of ESAM by its authors, kept unchanged |
 
 If you use ESAM in published work, please cite Gupta et al. (2024).

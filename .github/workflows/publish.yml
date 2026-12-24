@@ -1,0 +1,61 @@
+name: Publish to PyPI
+
+# Publishing a GitHub release uploads that version to PyPI. A manual run builds and checks
+# the distributions, but does not upload them.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false      # a release must not depend on files cached by other runs
+      - name: Check that the release tag matches the package version
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version=$(uv version --short)
+          # Accept both 'v0.5.0' and '0.5.0'
+          if [ "${TAG#v}" != "$version" ]; then
+            echo "::error::Release tag $TAG does not match version $version in pyproject.toml"
+            exit 1
+          fi
+      - run: uv run --locked pytest
+      - run: uv build --no-sources
+      - run: uvx twine check --strict dist/*
+      - name: Import the wheel outside the source tree
+        working-directory: ${{ runner.temp }}
+        run: uv run --isolated --no-project --with "$GITHUB_WORKSPACE"/dist/*.whl python -c "import jetsum; print(jetsum.__version__)"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    # Separate from the build, so that only this job can request a PyPI token
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/jetsum/
+    permissions:
+      id-token: write      # trusted publishing: PyPI accepts the OIDC token, so no API token is stored
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1

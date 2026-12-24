@@ -32,9 +32,9 @@ jetsum-testvectors = "jetsum.cli:testvectors"
 jetsum-bench = "jetsum.cli:bench"
 
 [project.urls]
-Repository = "https://github.com/telegraphic/ESAM"
+Repository = "https://github.com/telegraphic/jetsum"
 Paper = "https://arxiv.org/abs/2412.10678"
-Changelog = "https://github.com/telegraphic/ESAM/blob/master/CHANGELOG.md"
+Changelog = "https://github.com/telegraphic/jetsum/blob/master/CHANGELOG.md"
 
 [dependency-groups]
 test = ["pytest>=8", "pytest-cov>=5", "matplotlib>=3.8"]   # the upstream reference imports matplotlib
