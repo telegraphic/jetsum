@@ -250,7 +250,10 @@ class EsamPlan:
             klen, prefix = None, False
             if src == RAW and not self.kernels.unit:
                 klen = np.append(self.bank.kernel_len, 1)[kid]
-                prefix = self.kernels.binary and float(klen[ids != EMPTY].mean()) > 2
+                # Running prefix sums in float32 lose precision after a strong spike (e.g. RFI),
+                # so use them only for bounded integer inputs.
+                prefix = (self.dtype not in ('float32', 'float16')
+                          and self.kernels.binary and float(klen[ids != EMPTY].mean()) > 2)
             elif src != RAW:
                 offs = np.where(ids != EMPTY, offs - self._level_ranges(src)[0][ids], 0)
             made = None if ids.size > 20_000_000 else make_groups(ids, offs, klen, tuning.block, tail, budget, prefix)
@@ -610,6 +613,9 @@ class EsamPlan:
         starts = [min(i, self.n_out - self.tile) for i in range(0, self.n_out, self.tile)]
         missing = np.zeros(len(starts), bool) if valid is None else self._incomplete_tiles(valid, starts)
         counts = valid.astype(self.dtype, order='C') if missing.any() else None
+        if counts is not None and len(self.steps) == 2 and (
+                counts.strides[0] != x.strides[0] or (x.ndim == 3 and counts.strides[1] != x.strides[1])):
+            x = cp.ascontiguousarray(x)
         for b0 in range(0, self.n_batch, self.batch_chunk):
             nb = min(self.batch_chunk, self.n_batch - b0)
             for o0, incomplete in zip(starts, missing):

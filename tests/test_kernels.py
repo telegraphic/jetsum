@@ -200,3 +200,32 @@ def test_large_offset_does_not_lose_precision(rng):
     x = rng.integers(180, 255, (16, 5000)).astype('u1')
     plan = plan_masks(bank, 5000, dtype='uint8', steps=[-1, 2, 5], tuning={'variant': 'shared'})
     np.testing.assert_array_equal(plan(cp.asarray(x)).get(), brute_force(bank, x))
+
+
+def test_float32_shared_survives_strong_spike():
+    """A strong RFI spike in float32 data must not erase a nearby weak signal in shared mode."""
+    bank = MaskBank.from_tracks(np.zeros((4, 16), int), np.array([1, 4, 8, 16])[:, None])
+    x = np.zeros((16, 2048), dtype='f4')
+    x[:, 600] = 1e8
+    x[:, 700] = 3.0
+    plan = plan_masks(bank, 2048, steps=[-1, 0, 5], tuning={'variant': 'shared', 'block': 512})
+    got = plan(cp.asarray(x)).get()
+    expected = brute_force(bank, x)
+    np.testing.assert_allclose(got[:, 650:900], expected[:, 650:900], rtol=1e-5, atol=1e-5)
+
+
+def test_valid_mask_with_strided_input_single_step(rng):
+    """Strided inputs (e.g. beam-first transposed views) work with valid masks on single-step plans."""
+    bank = random_bank(rng, binary=True)
+    n = 600
+    x = rng.normal(size=(3, bank.n_row, n)).astype('f4')
+    valid = np.ones_like(x, dtype=bool)
+    valid[:, 2:5, 100:130] = False
+    x *= valid
+    steps = [-1, plan_masks(bank, n, steps=[-1, _out(bank)]).tree.out_level]
+    plan = plan_masks(bank, n, 3, output='max', widths=(1, 2, 4), steps=steps)
+    ref = plan(cp.asarray(np.ascontiguousarray(x.transpose(1, 0, 2))),
+               valid=cp.asarray(np.ascontiguousarray(valid.transpose(1, 0, 2))))
+    got = plan(cp.asarray(x).transpose(1, 0, 2), valid=cp.asarray(valid).transpose(1, 0, 2))
+    for a, b in zip(got, ref):
+        cp.testing.assert_array_equal(a, b)
