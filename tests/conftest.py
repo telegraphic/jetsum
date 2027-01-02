@@ -29,9 +29,12 @@ def pytest_collection_modifyitems(items):
 
 
 def _load(name: str):
-    """Import a module of the upstream reference implementation, which is not a package."""
+    """Import a module of the archived ESAM reference implementation, which is not a package."""
     pytest.importorskip('matplotlib')
-    spec = importlib.util.spec_from_file_location(f'upstream_{name}', ROOT / 'archived' / 'esam' / f'{name}.py')
+    path = ROOT / 'archived' / 'esam' / f'{name}.py'
+    if not path.exists():
+        pytest.skip(f'{path.relative_to(ROOT)} is not present')
+    spec = importlib.util.spec_from_file_location(f'upstream_{name}', path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)

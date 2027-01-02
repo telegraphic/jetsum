@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT / 'src'))          # import jetsum from the reposito
 
 # -- Project information -----------------------------------------------------
 project = 'jetsum'
-copyright = '2026, jetsum contributors'
+copyright = '2026-2027, jetsum contributors'
 author = 'jetsum contributors'
 release = re.search(r'^version\s*=\s*"([^"]+)"', (ROOT / 'pyproject.toml').read_text(), re.M).group(1)
 version = release

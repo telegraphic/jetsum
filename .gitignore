@@ -1,12 +1,11 @@
 *.swp
-*/*.swp
-*/*/*.swp
-
-*/__pycache__/
-*/*.pyc
-*/*/*.pyc
+__pycache__/
+*.py[cod]
 .pixi/
 .venv/
+.claude/
+.ruff_cache/
+dist/
 docs/_build/
 docs/jupyter_execute/
 .ipynb_checkpoints/

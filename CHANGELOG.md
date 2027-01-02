@@ -2,7 +2,7 @@
 
 Notable changes to `jetsum` are recorded here, newest first. Versions follow [semantic versioning](https://semver.org).
 
-## Unreleased
+## 0.6.0 (2027-01-02)
 
 ### Added
 
@@ -48,6 +48,8 @@ Notable changes to `jetsum` are recorded here, newest first. Versions follow [se
 - `EsamPlan.execute` with `valid` works on strided data in plans of a single step, also with a single beam.
 - Wisdom whose steps no longer fit in shared memory is ignored, and wisdom whose saved tile width is no longer offered is re-timed once and updated.
 - `shared_masks` now checks that `n_time` is at least 2 and `shift` is a 1-D array of finite numbers.
+- Source distribution packaging now anchors `include` paths so local worktree and archived files are excluded, and `tests/conftest.py` skips
+  the archived-reference check when `archived/` is absent.
 
 ## 0.5.0 (2026-12-24)
 

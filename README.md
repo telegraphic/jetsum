@@ -17,8 +17,9 @@ y = plan(x)                                            # sum it, for each block 
 
 - **A planner.** It picks the levels of the ESAM tree to write to memory, the kernel variant of each step and the tile size. Flags
   (`estimate`, `measure`, `patient`) and saved wisdom work as in FFTW.
-- **Narrowband technosignature searches.** Straight and accelerating drift, boxcars for signal width combined with correction of drift
-  smearing, pulsed beacons and signals with several lines. Drift trials come from a range of drift rates or from an array.
+- **Narrowband technosignature searches.** Straight and accelerating drift, hybrid drift plans with shared track pieces, boxcars and
+  Lorentzian matched-filter banks for spectrally broadened signals, correction of drift smearing, blanked-sample masks, pulsed beacons and
+  signals with several lines. Drift trials come from a range of drift rates or from an array.
 - **Spectral kurtosis along tracks**, which tells steady signals from impulsive ones, for every mask or for the hits.
 - **Fast radio burst and single-pulse searches.** Give the observing band and a DM or delay limit, and the DM planner chooses the trials,
   the time resolution of each DM range and the overlap between blocks.
@@ -26,13 +27,19 @@ y = plan(x)                                            # sum it, for each block 
 
 ## Installation
 
-With [pixi](https://pixi.sh), including the CUDA libraries:
+From PyPI, choosing the extra for the CUDA version of your driver (or omit the extra for CPU-only planning):
+
+```bash
+pip install "jetsum[cuda12]"        # or cuda13
+```
+
+For development, with [pixi](https://pixi.sh) (including the CUDA libraries):
 
 ```bash
 pixi run -e gpu test
 ```
 
-With [uv](https://docs.astral.sh/uv/), choosing the extra for the CUDA version of your driver:
+Or with [uv](https://docs.astral.sh/uv/):
 
 ```bash
 uv sync --extra cuda12        # or cuda13
