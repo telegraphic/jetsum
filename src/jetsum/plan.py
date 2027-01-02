@@ -469,7 +469,7 @@ class EsamPlan:
             best = max(small, key=lambda o: o[0] * o[1]) if small else options[-1]
             if self.planned_by != 'estimate' and self.flags != 'estimate' and len(options) > 1:
                 best = self._fastest_tile(options, best)
-                if known and 'tile' not in known:
+                if known and self._max_workspace is None:
                     known['tile'] = [int(v) for v in best]
         self._build(*best)
 

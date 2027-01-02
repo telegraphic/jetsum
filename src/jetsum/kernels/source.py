@@ -232,8 +232,8 @@ __device__ __forceinline__ void stage(const in_t* __restrict__ src, const Terms&
             // interference can put a strong sample into every run. So sum by sample as well if over a quarter
             // of the steps are small beside the total, as they are if that many miss the strong samples.
             // Steps over two samples cover a comb on every second one. NaN and infinity count as strong too
-            if (!(size <= 1e5f / 16 * quiet) || !(size <= 3.402823466e38f) || 4 * n_small > n_step
-                    || 4 * n_small2 > n_step2) *rough = 1;
+            if (lane == 0 && (!(size <= 1e5f / 16 * quiet) || !(size <= 3.402823466e38f) || 4 * n_small > n_step
+                    || 4 * n_small2 > n_step2)) atomicExch(rough, 1);
         }
     }
     __syncthreads();

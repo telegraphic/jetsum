@@ -50,6 +50,31 @@ def test_bad_wisdom():
         jetsum.import_wisdom('{"plans": {}}')
 
 
+def test_stale_wisdom_tile_is_updated(monkeypatch):
+    """Wisdom with a tile width from an older release is re-timed once and updated, without overwriting on max_workspace."""
+    tracks = MaskBank.from_tracks(np.arange(40)[:, None] * np.arange(8) // 2, 3)
+    n_shift = 2**18 + 384
+    first = plan_masks(tracks, n_shift, output='max', flags='measure')
+    saved = json.loads(jetsum.export_wisdom())
+    key = first._wisdom_key
+    saved['plans'][key]['tile'] = [2**17, 1]            # power-of-two tile from 0.5.0, no longer in options
+    jetsum.forget_wisdom()
+    jetsum.import_wisdom(json.dumps(saved))
+
+    timed = []
+    orig = jetsum.EsamPlan._fastest_tile
+    monkeypatch.setattr(jetsum.EsamPlan, '_fastest_tile', lambda self, opts, f: (timed.append(opts), orig(self, opts, f))[1])
+
+    second = plan_masks(tracks, n_shift, output='max', flags='measure')
+    third = plan_masks(tracks, n_shift, output='max', flags='measure')
+    assert len(timed) == 1 and second.tile == third.tile
+    assert json.loads(jetsum.export_wisdom())['plans'][key]['tile'] == [second.tile, second.batch_chunk]
+
+    # A workspace-constrained plan does not overwrite the unrestricted cached tile
+    plan_masks(tracks, n_shift, output='max', flags='measure', max_workspace=second.workspace_bytes // 2)
+    assert json.loads(jetsum.export_wisdom())['plans'][key]['tile'] == [second.tile, second.batch_chunk]
+
+
 def test_valid_mode(rng, bank):
     x = rng.normal(size=(bank.n_row, 500)).astype('f4')
     plan = plan_masks(bank, 500, mode='valid')

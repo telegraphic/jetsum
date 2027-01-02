@@ -46,7 +46,8 @@ Notable changes to `jetsum` are recorded here, newest first. Versions follow [se
   and 14 at 10^8. Such chunks are now filtered in double precision, which takes longer.
 - `lorentzian_convolve_cpu` failed when a template was longer than the data.
 - `EsamPlan.execute` with `valid` works on strided data in plans of a single step, also with a single beam.
-- Wisdom whose steps no longer fit in shared memory is ignored.
+- Wisdom whose steps no longer fit in shared memory is ignored, and wisdom whose saved tile width is no longer offered is re-timed once and updated.
+- `shared_masks` now checks that `n_time` is at least 2 and `shift` is a 1-D array of finite numbers.
 
 ## 0.5.0 (2026-12-24)
 

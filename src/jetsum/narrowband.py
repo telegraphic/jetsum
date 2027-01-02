@@ -303,7 +303,11 @@ def shared_masks(n_time: int, shift: np.ndarray) -> MaskBank:
     Returns:
         MaskBank: One mask per shift, for tones that start at the centre of a channel on average.
     """
+    if n_time < 2:
+        raise ValueError("n_time must be at least 2")
     shift = np.atleast_1d(np.asarray(shift, float))
+    if shift.ndim != 1 or not np.all(np.isfinite(shift)):
+        raise ValueError("shift must be a 1-D array of finite numbers of channels")
     rate = np.abs(shift) / (n_time - 1)
     step = _piece_step(rate)
     first = np.floor(rate / step) * step                                    # lowest drift rate of the block

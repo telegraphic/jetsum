@@ -8,7 +8,7 @@ from jetsum import (DMPlan, EsamTree, FRBConfig, NarrowbandConfig, NarrowbandSea
                     find_hits, frb_preset, greedy_prune, narrowband_preset, plan_masks, snr_recovery)
 from jetsum.frb import K_DM, normalize_channels, pulse_sweeps
 from jetsum.gpu import cp
-from jetsum.narrowband import tone_sweeps, with_settings
+from jetsum.narrowband import shared_masks, tone_sweeps, with_settings
 from jetsum.testvectors import frb_vector, narrowband_vector
 
 VOYAGER = dict(n_time=16, tsamp=18.253611, foff=-2.7939677)
@@ -431,6 +431,12 @@ def test_tracks_setting():
         NarrowbandConfig(tracks='shared', smearing=False, **VOYAGER)
     with pytest.raises(ValueError, match="'separate', 'shared' or None"):
         NarrowbandConfig(tracks='exact', **VOYAGER)
+    with pytest.raises(ValueError, match='n_time must be at least 2'):
+        shared_masks(1, [0.0])
+    with pytest.raises(ValueError, match='finite'):
+        shared_masks(16, [np.nan])
+    with pytest.raises(ValueError, match='1-D'):
+        shared_masks(16, np.zeros((2, 2)))
 
 
 @pytest.mark.parametrize('kwargs, floor', [
